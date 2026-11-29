@@ -5,6 +5,7 @@ project_name: forge
 before:
   hooks:
     - go mod tidy
+    - env SOURCE_DATE_EPOCH={{ .CommitTimestamp }} go run ./scripts/generate-man
 
 builds:
   - main: ./cmd/forge
@@ -29,6 +30,7 @@ archives:
     files:
       - LICENSE*
       - README*
+      - man/*
 
 checksum:
   name_template: "checksums.txt"
