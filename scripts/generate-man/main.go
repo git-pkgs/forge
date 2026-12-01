@@ -36,6 +36,8 @@ func main() {
 
 	root := cli.Root()
 	root.DisableAutoGenTag = true
+	// cobra only adds the completion command inside Execute.
+	root.InitDefaultCompletionCmd()
 	if err := doc.GenManTree(root, header, "man"); err != nil {
 		log.Fatal(err)
 	}
