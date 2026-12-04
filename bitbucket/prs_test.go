@@ -6,6 +6,7 @@ import (
 	forge "github.com/git-pkgs/forge"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 )
 
@@ -23,24 +24,8 @@ func TestBitbucketGetPR(t *testing.T) {
 			Destination: bbPRBranch{Branch: struct {
 				Name string `json:"name"`
 			}{Name: "main"}},
-			Author: &struct {
-				Username    string `json:"username"`
-				DisplayName string `json:"display_name"`
-				Links       struct {
-					HTML struct {
-						Href string `json:"href"`
-					} `json:"html"`
-					Avatar struct {
-						Href string `json:"href"`
-					} `json:"avatar"`
-				} `json:"links"`
-			}{Username: "author1"},
-			Reviewers: []struct {
-				Username    string `json:"username"`
-				DisplayName string `json:"display_name"`
-			}{
-				{Username: "reviewer1"},
-			},
+			Author:       &bbUser{Username: "author1"},
+			Reviewers:    []bbUser{{Username: "reviewer1"}},
 			CommentCount: 3,
 			CreatedOn:    "2024-01-01T00:00:00+00:00",
 			Links: struct {
@@ -173,6 +158,38 @@ func TestBitbucketCreatePR(t *testing.T) {
 	assertEqual(t, "Title", "New PR", pr.Title)
 }
 
+func TestBitbucketCreatePRReviewers(t *testing.T) {
+	var got []map[string]string
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /2.0/repositories/atlassian/stash/pullrequests", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Reviewers []map[string]string `json:"reviewers"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decoding body: %v", err)
+		}
+		got = body.Reviewers
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": 5, "state": "OPEN"})
+	})
+	f, _ := newTestForge(t, mux)
+
+	_, err := f.PullRequests().Create(context.Background(), "atlassian", "stash", forge.CreatePROpts{
+		Title:     "New PR",
+		Head:      "feature",
+		Base:      "main",
+		Reviewers: []string{reviewerUUID, "alice"},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	want := []map[string]string{{"uuid": reviewerUUID}, {"username": "alice"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("reviewers = %v, want %v", got, want)
+	}
+}
+
 func TestBitbucketClosePR(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /2.0/repositories/atlassian/stash/pullrequests/1/decline", func(w http.ResponseWriter, r *http.Request) {
@@ -290,18 +307,7 @@ func TestBitbucketPRCreateComment(t *testing.T) {
 			Content: struct {
 				Raw string `json:"raw"`
 			}{Raw: "Looks good"},
-			User: &struct {
-				Username    string `json:"username"`
-				DisplayName string `json:"display_name"`
-				Links       struct {
-					HTML struct {
-						Href string `json:"href"`
-					} `json:"html"`
-					Avatar struct {
-						Href string `json:"href"`
-					} `json:"avatar"`
-				} `json:"links"`
-			}{Username: "reviewer"},
+			User: &bbUser{Nickname: "reviewer"},
 		})
 	})
 
@@ -321,4 +327,28 @@ func TestBitbucketPRCreateComment(t *testing.T) {
 	}
 	assertEqual(t, "Body", "Looks good", comment.Body)
 	assertEqual(t, "Author.Login", "reviewer", comment.Author.Login)
+}
+
+func TestBitbucketGetPRUsersWithoutUsername(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /2.0/repositories/tutorials/markdowndemo/pullrequests/9", func(w http.ResponseWriter, r *http.Request) {
+		pr := reviewedPRJSON()
+		pr["author"] = userJSON("tkane", "Tom Kane", "{6a46573a-ae20-4499-b05d-f37574f3ba52}")
+		_ = json.NewEncoder(w).Encode(pr)
+	})
+	f, _ := newTestForge(t, mux)
+
+	pr, err := f.PullRequests().Get(context.Background(), "tutorials", "markdowndemo", 9)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	assertEqual(t, "Author.Login", "tkane", pr.Author.Login)
+	assertEqual(t, "Author.Name", "Tom Kane", pr.Author.Name)
+	assertEqual(t, "Author.AvatarURL", "https://avatar.example/tkane.png", pr.Author.AvatarURL)
+	if len(pr.Reviewers) != 2 {
+		t.Fatalf("got %d reviewers, want 2", len(pr.Reviewers))
+	}
+	assertEqual(t, "Reviewers[0].Login", "cecic", pr.Reviewers[0].Login)
+	assertEqual(t, "Reviewers[1].Login", "snigglypoof", pr.Reviewers[1].Login)
 }

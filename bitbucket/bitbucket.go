@@ -9,6 +9,7 @@ import (
 	forge "github.com/git-pkgs/forge"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -76,10 +77,6 @@ type bbRepository struct {
 	MainBranch  *struct {
 		Name string `json:"name"`
 	} `json:"mainbranch"`
-	Owner *struct {
-		Username    string `json:"username"`
-		DisplayName string `json:"display_name"`
-	} `json:"owner"`
 	Parent *struct {
 		FullName string `json:"full_name"`
 	} `json:"parent"`
@@ -191,8 +188,15 @@ func convertBitbucketRepo(bb bbRepository) forge.Repository {
 
 	result.CloneURL, result.SSHURL = parseCloneURLs(bb.Links.Clone)
 
-	if bb.Owner != nil {
-		result.Owner = bb.Owner.Username
+	// Owner is the workspace slug, the first part of full_name, which is
+	// what repository paths take. The owner account's username can differ
+	// from it, and users don't have one. Bitbucket's webhook payloads don't
+	// document slug, so Name falls back to the second part.
+	if owner, slug, ok := strings.Cut(bb.FullName, "/"); ok {
+		result.Owner = owner
+		if result.Name == "" {
+			result.Name = slug
+		}
 	}
 
 	if bb.MainBranch != nil {

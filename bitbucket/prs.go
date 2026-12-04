@@ -42,24 +42,11 @@ type bbPullRequest struct {
 	Title       string     `json:"title"`
 	Description string     `json:"description"`
 	State       string     `json:"state"` // OPEN, MERGED, DECLINED, SUPERSEDED
+	Draft       bool       `json:"draft"`
 	Source      bbPRBranch `json:"source"`
 	Destination bbPRBranch `json:"destination"`
-	Author      *struct {
-		Username    string `json:"username"`
-		DisplayName string `json:"display_name"`
-		Links       struct {
-			HTML struct {
-				Href string `json:"href"`
-			} `json:"html"`
-			Avatar struct {
-				Href string `json:"href"`
-			} `json:"avatar"`
-		} `json:"links"`
-	} `json:"author"`
-	Reviewers []struct {
-		Username    string `json:"username"`
-		DisplayName string `json:"display_name"`
-	} `json:"reviewers"`
+	Author      *bbUser    `json:"author"`
+	Reviewers   []bbUser   `json:"reviewers"`
 	MergeCommit *struct {
 		Hash string `json:"hash"`
 	} `json:"merge_commit"`
@@ -89,6 +76,7 @@ func convertBitbucketPR(bb bbPullRequest) forge.PullRequest {
 		Number:   bb.ID,
 		Title:    bb.Title,
 		Body:     bb.Description,
+		Draft:    bb.Draft,
 		Head:     forge.PRBranch{Ref: bb.Source.Branch.Name},
 		Base:     forge.PRBranch{Ref: bb.Destination.Branch.Name},
 		Comments: bb.CommentCount,
@@ -129,17 +117,11 @@ func convertBitbucketPR(bb bbPullRequest) forge.PullRequest {
 	}
 
 	if bb.Author != nil {
-		result.Author = forge.User{
-			Login:     bb.Author.Username,
-			AvatarURL: bb.Author.Links.Avatar.Href,
-			HTMLURL:   bb.Author.Links.HTML.Href,
-		}
+		result.Author = convertBitbucketUser(*bb.Author)
 	}
 
 	for _, r := range bb.Reviewers {
-		result.Reviewers = append(result.Reviewers, forge.User{
-			Login: r.Username,
-		})
+		result.Reviewers = append(result.Reviewers, convertBitbucketUser(r))
 	}
 
 	if t, err := time.Parse(time.RFC3339, bb.CreatedOn); err == nil {
@@ -226,7 +208,7 @@ func (s *bitbucketPRService) Create(ctx context.Context, owner, repo string, opt
 	if len(opts.Reviewers) > 0 {
 		reviewers := make([]map[string]string, len(opts.Reviewers))
 		for i, r := range opts.Reviewers {
-			reviewers[i] = map[string]string{"username": r}
+			reviewers[i] = accountRef(r)
 		}
 		body["reviewers"] = reviewers
 	}
@@ -256,7 +238,7 @@ func (s *bitbucketPRService) Update(ctx context.Context, owner, repo string, num
 	if opts.Reviewers != nil {
 		reviewers := make([]map[string]string, len(opts.Reviewers))
 		for i, r := range opts.Reviewers {
-			reviewers[i] = map[string]string{"username": r}
+			reviewers[i] = accountRef(r)
 		}
 		body["reviewers"] = reviewers
 	}

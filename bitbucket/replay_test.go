@@ -3,6 +3,7 @@ package bitbucket
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 
 	forge "github.com/git-pkgs/forge"
@@ -38,13 +39,53 @@ func TestReplayGetRepo(t *testing.T) {
 	}
 
 	assertEqual(t, "FullName", "tutorials/markdowndemo", repo.FullName)
-	assertEqual(t, "Owner", "tutorials-team", repo.Owner)
+	assertEqual(t, "Owner", "tutorials", repo.Owner)
 	assertEqual(t, "Name", "markdowndemo", repo.Name)
 	assertEqual(t, "HTMLURL", "https://bitbucket.org/tutorials/markdowndemo", repo.HTMLURL)
 	assertEqual(t, "DefaultBranch", "master", repo.DefaultBranch)
 	assertEqualBool(t, "Private", false, repo.Private)
 	if repo.CloneURL == "" {
 		t.Error("CloneURL is empty")
+	}
+}
+
+func TestReplayGetPR(t *testing.T) {
+	f := New("", httpreplay.Client(t))
+	pr, err := f.PullRequests().Get(context.Background(), "tutorials", "markdowndemo", 9)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	assertEqual(t, "State", "merged", pr.State)
+	assertEqual(t, "Author.Login", "Tom Kane", pr.Author.Login)
+	assertEqual(t, "Author.Name", "Tom Kane", pr.Author.Name)
+	if len(pr.Reviewers) != 2 {
+		t.Fatalf("got %d reviewers, want 2", len(pr.Reviewers))
+	}
+	for i, r := range pr.Reviewers {
+		if r.Login == "" {
+			t.Errorf("Reviewers[%d].Login is empty", i)
+		}
+	}
+}
+
+func TestReplayListReviews(t *testing.T) {
+	f := New("", httpreplay.Client(t))
+	reviews, err := f.Reviews().List(context.Background(), "tutorials", "markdowndemo", 9, forge.ListReviewOpts{})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	states := map[string]forge.ReviewState{}
+	for _, r := range reviews {
+		states[r.Author.Login] = r.State
+	}
+	want := map[string]forge.ReviewState{
+		"Caitlin Cecic": forge.ReviewCommented,
+		"DrSnigglypoof": forge.ReviewApproved,
+	}
+	if !reflect.DeepEqual(states, want) {
+		t.Errorf("reviews by login = %v, want %v", states, want)
 	}
 }
 
