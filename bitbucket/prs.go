@@ -42,6 +42,7 @@ type bbPullRequest struct {
 	Title       string     `json:"title"`
 	Description string     `json:"description"`
 	State       string     `json:"state"` // OPEN, MERGED, DECLINED, SUPERSEDED
+	Draft       bool       `json:"draft"`
 	Source      bbPRBranch `json:"source"`
 	Destination bbPRBranch `json:"destination"`
 	Author      *bbUser    `json:"author"`
@@ -75,6 +76,7 @@ func convertBitbucketPR(bb bbPullRequest) forge.PullRequest {
 		Number:   bb.ID,
 		Title:    bb.Title,
 		Body:     bb.Description,
+		Draft:    bb.Draft,
 		Head:     forge.PRBranch{Ref: bb.Source.Branch.Name},
 		Base:     forge.PRBranch{Ref: bb.Destination.Branch.Name},
 		Comments: bb.CommentCount,

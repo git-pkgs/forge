@@ -256,6 +256,7 @@ func TestBitbucketParseWebhookPullRequest(t *testing.T) {
 			assertEqual(t, "Body", "Details", pr.Body)
 			assertEqual(t, "State", string(tt.wantState), pr.State)
 			assertEqualBool(t, "Merged", tt.wantMerged, pr.Merged)
+			assertEqualBool(t, "Draft", false, pr.Draft)
 			assertEqual(t, "Head.Ref", "feature", pr.Head.Ref)
 			assertEqual(t, "Head.SHA", "d3022fc0ca3d", pr.Head.SHA)
 			assertEqual(t, "Base.Ref", "main", pr.Base.Ref)
@@ -268,6 +269,14 @@ func TestBitbucketParseWebhookPullRequest(t *testing.T) {
 				t.Errorf("Head.Fork = %+v, want nil for a same-repository pull request", pr.Head.Fork)
 			}
 		})
+	}
+}
+
+func TestBitbucketParseWebhookDraftPullRequest(t *testing.T) {
+	pr := strings.Replace(bbHookPRJSON, `"state": "OPEN"`, `"state": "OPEN", "draft": true`, 1)
+	event := parseBitbucketTestEvent(t, "pullrequest:created", `{`+bbHookActorJSON+`, `+bbHookRepoJSON+`, `+pr+`}`)
+	if event.PullRequest == nil || !event.PullRequest.Draft {
+		t.Errorf("PullRequest = %+v, want a draft", event.PullRequest)
 	}
 }
 
