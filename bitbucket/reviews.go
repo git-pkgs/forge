@@ -5,6 +5,7 @@ import (
 	"fmt"
 	forge "github.com/git-pkgs/forge"
 	"net/http"
+	"slices"
 )
 
 type bitbucketReviewService struct {
@@ -92,8 +93,9 @@ func (s *bitbucketReviewService) RequestReviewers(ctx context.Context, owner, re
 	existing := make(map[string]bool)
 	var reviewers []map[string]string
 	for _, r := range bb.Reviewers {
-		existing[convertBitbucketUser(r).Login] = true
-		existing[r.UUID] = true
+		for _, name := range reviewerNames(r) {
+			existing[name] = true
+		}
 		reviewers = append(reviewers, reviewerRef(r))
 	}
 	for _, u := range users {
@@ -120,13 +122,26 @@ func (s *bitbucketReviewService) RemoveReviewers(ctx context.Context, owner, rep
 
 	var reviewers []map[string]string
 	for _, r := range bb.Reviewers {
-		if !removeSet[convertBitbucketUser(r).Login] && !removeSet[r.UUID] {
+		if !slices.ContainsFunc(reviewerNames(r), func(name string) bool { return removeSet[name] }) {
 			reviewers = append(reviewers, reviewerRef(r))
 		}
 	}
 
 	body := map[string]any{"reviewers": reviewers}
 	return s.doJSON(ctx, http.MethodPut, url, body, nil)
+}
+
+// reviewerNames lists the names a caller can give for a reviewer the pull
+// request already has: the username where there is one, the nickname and the
+// UUID.
+func reviewerNames(r bbUser) []string {
+	var names []string
+	for _, name := range []string{r.Username, r.Nickname, r.UUID} {
+		if name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // reviewerRef identifies a reviewer the pull request already has when the

@@ -122,3 +122,45 @@ func TestBitbucketRemoveReviewers(t *testing.T) {
 		})
 	}
 }
+
+func TestBitbucketReviewerWithUsernameMatchesNickname(t *testing.T) {
+	// A reviewer that still has a username can be named by it, by nickname
+	// or by UUID.
+	for _, name := range []string{"legacy", "alice", reviewerUUID} {
+		t.Run(name, func(t *testing.T) {
+			var got []map[string]string
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET /2.0/repositories/tutorials/markdowndemo/pullrequests/9", func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"id":        9,
+					"reviewers": []any{map[string]any{"username": "legacy", "nickname": "alice", "uuid": reviewerUUID}},
+				})
+			})
+			mux.HandleFunc("PUT /2.0/repositories/tutorials/markdowndemo/pullrequests/9", func(w http.ResponseWriter, r *http.Request) {
+				var body struct {
+					Reviewers []map[string]string `json:"reviewers"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Errorf("decoding body: %v", err)
+				}
+				got = body.Reviewers
+			})
+			f, _ := newTestForge(t, mux)
+			ctx := context.Background()
+
+			if err := f.Reviews().RequestReviewers(ctx, "tutorials", "markdowndemo", 9, []string{name}); err != nil {
+				t.Fatalf("RequestReviewers: %v", err)
+			}
+			if want := []map[string]string{{"uuid": reviewerUUID}}; !reflect.DeepEqual(got, want) {
+				t.Errorf("RequestReviewers sent %v, want %v", got, want)
+			}
+
+			if err := f.Reviews().RemoveReviewers(ctx, "tutorials", "markdowndemo", 9, []string{name}); err != nil {
+				t.Fatalf("RemoveReviewers: %v", err)
+			}
+			if len(got) != 0 {
+				t.Errorf("RemoveReviewers sent %v, want no reviewers", got)
+			}
+		})
+	}
+}
