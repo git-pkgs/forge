@@ -5,6 +5,7 @@ import (
 	"fmt"
 	forge "github.com/git-pkgs/forge"
 	"net/http"
+	"slices"
 )
 
 type bitbucketReviewService struct {
@@ -22,10 +23,7 @@ func (s *bitbucketReviewService) doJSON(ctx context.Context, method, url string,
 }
 
 type bbParticipant struct {
-	User struct {
-		Username    string `json:"username"`
-		DisplayName string `json:"display_name"`
-	} `json:"user"`
+	User     bbUser `json:"user"`
 	Role     string `json:"role"`
 	Approved bool   `json:"approved"`
 }
@@ -51,10 +49,8 @@ func (s *bitbucketReviewService) List(ctx context.Context, owner, repo string, n
 			state = forge.ReviewApproved
 		}
 		reviews = append(reviews, forge.Review{
-			State: state,
-			Author: forge.User{
-				Login: p.User.Username,
-			},
+			State:  state,
+			Author: convertBitbucketUser(p.User),
 		})
 	}
 
@@ -97,12 +93,14 @@ func (s *bitbucketReviewService) RequestReviewers(ctx context.Context, owner, re
 	existing := make(map[string]bool)
 	var reviewers []map[string]string
 	for _, r := range bb.Reviewers {
-		existing[r.Username] = true
-		reviewers = append(reviewers, map[string]string{"username": r.Username})
+		for _, name := range reviewerNames(r) {
+			existing[name] = true
+		}
+		reviewers = append(reviewers, reviewerRef(r))
 	}
 	for _, u := range users {
 		if !existing[u] {
-			reviewers = append(reviewers, map[string]string{"username": u})
+			reviewers = append(reviewers, accountRef(u))
 		}
 	}
 
@@ -124,11 +122,34 @@ func (s *bitbucketReviewService) RemoveReviewers(ctx context.Context, owner, rep
 
 	var reviewers []map[string]string
 	for _, r := range bb.Reviewers {
-		if !removeSet[r.Username] {
-			reviewers = append(reviewers, map[string]string{"username": r.Username})
+		if !slices.ContainsFunc(reviewerNames(r), func(name string) bool { return removeSet[name] }) {
+			reviewers = append(reviewers, reviewerRef(r))
 		}
 	}
 
 	body := map[string]any{"reviewers": reviewers}
 	return s.doJSON(ctx, http.MethodPut, url, body, nil)
+}
+
+// reviewerNames lists the names a caller can give for a reviewer the pull
+// request already has: the username where there is one, the nickname and the
+// UUID.
+func reviewerNames(r bbUser) []string {
+	var names []string
+	for _, name := range []string{r.Username, r.Nickname, r.UUID} {
+		if name != "" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// reviewerRef identifies a reviewer the pull request already has when the
+// reviewer list is sent back. Bitbucket users have no username, so they are
+// sent by UUID.
+func reviewerRef(r bbUser) map[string]string {
+	if r.UUID == "" {
+		return map[string]string{"username": r.Username}
+	}
+	return map[string]string{"uuid": r.UUID}
 }
