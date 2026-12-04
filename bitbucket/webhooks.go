@@ -29,6 +29,6 @@ func (s *bitbucketWebhookService) Delete(_ context.Context, _, _ string, _ int64
 	return forge.ErrNotSupported
 }
 
-func (s *bitbucketWebhookService) ParseEvent(_ *http.Request, _ string) (*forge.WebhookEvent, error) {
-	return nil, forge.ErrNotSupported
+func (s *bitbucketWebhookService) ParseEvent(r *http.Request, secret string) (*forge.WebhookEvent, error) {
+	return ParseWebhook(r, secret)
 }

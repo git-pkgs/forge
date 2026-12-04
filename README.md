@@ -238,7 +238,7 @@ if err := client.RegisterDomain(ctx, "http://git.internal.example", token, facto
 }
 ```
 
-Incoming webhook deliveries from GitHub, GitLab and Gitea/Forgejo can be verified and parsed into a normalized `WebhookEvent`. Event types use the same names as `Webhook.Events`. Push, pull request, issue, comment and release deliveries carry typed fields. The raw JSON is always available in `Payload`.
+Incoming webhook deliveries from GitHub, GitLab, Gitea/Forgejo and Bitbucket Cloud can be verified and parsed into a normalized `WebhookEvent`. Event types use the same names as `Webhook.Events`. Push, pull request, issue, comment and release deliveries carry typed fields. The raw JSON is always available in `Payload`.
 
 An empty secret skips verification, so read the secret once at startup and refuse to run without it:
 
@@ -265,6 +265,8 @@ http.HandleFunc("/hook", func(w http.ResponseWriter, r *http.Request) {
 ```
 
 Each backend also exports `ParseWebhook(r, secret)` (for example `github.ParseWebhook`), which needs no API client.
+
+Bitbucket Cloud signs deliveries with the webhook's secret in `X-Hub-Signature`. forge can't create Bitbucket webhooks, so set the secret on the webhook in Bitbucket's repository settings. Its event keys map onto the same names: `repo:push` is `push`, `pullrequest:created`, `updated`, `fulfilled` and `rejected` are `pull_request`, approvals and change requests are `pull_request_review`, pull request comments are `issue_comment` and `repo:commit_comment_created` is `commit_comment`. Review deliveries carry `PullRequest` and commit comments carry `Comment`. A merged pull request (`fulfilled`) arrives as `closed` with `PullRequest.Merged` set, and a declined one (`rejected`) as `closed`. Bitbucket sends `pullrequest:updated` both for edits and for new commits, so its action stays `updated`. A single Bitbucket push delivery can update several branches and tags. `Push` describes the first of them, and `Payload` holds them all.
 
 Artifact attestations, such as SLSA provenance and SBOMs signed as Sigstore bundles, can be looked up by repository and artifact digest on GitHub and GitLab. `List` follows pagination and returns metadata for every attestation; `Download` then fetches each original bundle without verifying it. An empty result means the lookup succeeded and found nothing. Request failures are returned as errors, and other backends return `forges.ErrNotSupported`:
 
