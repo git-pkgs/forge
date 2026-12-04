@@ -29,10 +29,6 @@ func TestBitbucketGetRepo(t *testing.T) {
 			MainBranch: &struct {
 				Name string `json:"name"`
 			}{Name: "master"},
-			Owner: &struct {
-				Username    string `json:"username"`
-				DisplayName string `json:"display_name"`
-			}{Username: "atlassian", DisplayName: "Atlassian"},
 			Parent: &struct {
 				FullName string `json:"full_name"`
 			}{FullName: "original/stash-example-plugin"},
@@ -87,6 +83,43 @@ func TestBitbucketGetRepo(t *testing.T) {
 	assertEqualBool(t, "HasIssues", true, repo.HasIssues)
 }
 
+func TestBitbucketRepoOwnerIsWorkspace(t *testing.T) {
+	tests := []struct {
+		name  string
+		owner map[string]any
+	}{
+		{
+			name:  "team with a different username",
+			owner: map[string]any{"type": "team", "username": "tutorials-team", "display_name": "tutorials account"},
+		},
+		{
+			name:  "user without a username",
+			owner: userJSON("tkane", "Tom Kane", "{6a46573a-ae20-4499-b05d-f37574f3ba52}"),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET /2.0/repositories/tutorials/markdowndemo", func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"slug":      "markdowndemo",
+					"full_name": "tutorials/markdowndemo",
+					"owner":     tt.owner,
+					"workspace": map[string]any{"type": "workspace", "slug": "tutorials"},
+				})
+			})
+			f, _ := newTestForge(t, mux)
+
+			repo, err := f.Repos().Get(context.Background(), "tutorials", "markdowndemo")
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			assertEqual(t, "Owner", "tutorials", repo.Owner)
+			assertEqual(t, "Name", "markdowndemo", repo.Name)
+		})
+	}
+}
+
 func TestBitbucketGetRepoNotFound(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /2.0/repositories/atlassian/nonexistent", func(w http.ResponseWriter, r *http.Request) {
@@ -117,19 +150,11 @@ func TestBitbucketListRepos(t *testing.T) {
 					Slug:     "repo-a",
 					FullName: "atlassian/repo-a",
 					Language: "java",
-					Owner: &struct {
-						Username    string `json:"username"`
-						DisplayName string `json:"display_name"`
-					}{Username: "atlassian"},
 				},
 				{
 					Slug:     "repo-b",
 					FullName: "atlassian/repo-b",
 					Language: "python",
-					Owner: &struct {
-						Username    string `json:"username"`
-						DisplayName string `json:"display_name"`
-					}{Username: "atlassian"},
 				},
 			},
 		})
@@ -224,10 +249,6 @@ func TestBitbucketListReposStopsPaginatingAtLimit(t *testing.T) {
 				{
 					Slug:     "repo",
 					FullName: "atlassian/repo",
-					Owner: &struct {
-						Username    string `json:"username"`
-						DisplayName string `json:"display_name"`
-					}{Username: "atlassian"},
 				},
 			},
 			// Always advertise a next page so the test fails loudly if the
