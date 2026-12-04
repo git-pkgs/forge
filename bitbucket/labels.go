@@ -32,6 +32,8 @@ func (s *bitbucketLabelService) Delete(_ context.Context, _, _, _ string) error 
 	return forge.ErrNotSupported
 }
 
+// ListURL returns the repository page. Bitbucket has no labels, and the
+// issue pages this used to point at went with the issue tracker.
 func (s *bitbucketLabelService) ListURL(repoHTMLURL string) string {
-	return repoHTMLURL + "/issues"
+	return repoHTMLURL
 }

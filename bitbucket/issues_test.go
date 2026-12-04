@@ -2,188 +2,61 @@ package bitbucket
 
 import (
 	"context"
-	"encoding/json"
-	forge "github.com/git-pkgs/forge"
+	"errors"
 	"net/http"
-	"net/http/httptest"
 	"testing"
+
+	forge "github.com/git-pkgs/forge"
 )
 
-func TestBitbucketGetIssue(t *testing.T) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /2.0/repositories/atlassian/stash/issues/1", func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(bbIssue{
-			ID:    1,
-			Title: "Test issue",
-			Content: struct {
-				Raw string `json:"raw"`
-			}{Raw: "Issue body"},
-			State: "open",
-			Reporter: &struct {
-				Username    string `json:"username"`
-				DisplayName string `json:"display_name"`
-				Links       struct {
-					HTML struct {
-						Href string `json:"href"`
-					} `json:"html"`
-					Avatar struct {
-						Href string `json:"href"`
-					} `json:"avatar"`
-				} `json:"links"`
-			}{Username: "reporter1"},
-			Links: struct {
-				HTML struct {
-					Href string `json:"href"`
-				} `json:"html"`
-			}{HTML: struct {
-				Href string `json:"href"`
-			}{Href: "https://bitbucket.org/atlassian/stash/issues/1"}},
-			CreatedOn: "2024-01-01T00:00:00Z",
-		})
-	})
+func TestBitbucketIssuesNotSupported(t *testing.T) {
+	f, _ := newTestForge(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		w.WriteHeader(http.StatusGone)
+	}))
+	s := f.Issues()
+	ctx := context.Background()
 
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-	origAPI := bitbucketAPI
-	setBitbucketAPI(srv.URL + "/2.0")
-	defer setBitbucketAPI(origAPI)
-
-	s := &bitbucketIssueService{httpClient: srv.Client()}
-	issue, err := s.Get(context.Background(), "atlassian", "stash", 1)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	calls := map[string]func() error{
+		"Get": func() error {
+			_, err := s.Get(ctx, "atlassian", "stash", 1)
+			return err
+		},
+		"List": func() error {
+			_, err := s.List(ctx, "atlassian", "stash", forge.ListIssueOpts{State: "open"})
+			return err
+		},
+		"Create": func() error {
+			_, err := s.Create(ctx, "atlassian", "stash", forge.CreateIssueOpts{Title: "Bug"})
+			return err
+		},
+		"Update": func() error {
+			title := "Bug"
+			_, err := s.Update(ctx, "atlassian", "stash", 1, forge.UpdateIssueOpts{Title: &title})
+			return err
+		},
+		"Close":  func() error { return s.Close(ctx, "atlassian", "stash", 1) },
+		"Reopen": func() error { return s.Reopen(ctx, "atlassian", "stash", 1) },
+		"Delete": func() error { return s.Delete(ctx, "atlassian", "stash", 1) },
+		"CreateComment": func() error {
+			_, err := s.CreateComment(ctx, "atlassian", "stash", 1, "A comment")
+			return err
+		},
+		"ListComments": func() error {
+			_, err := s.ListComments(ctx, "atlassian", "stash", 1)
+			return err
+		},
 	}
-
-	assertEqualInt(t, "Number", 1, issue.Number)
-	assertEqual(t, "Title", "Test issue", issue.Title)
-	assertEqual(t, "Body", "Issue body", issue.Body)
-	assertEqual(t, "State", "open", issue.State)
-	assertEqual(t, "Author.Login", "reporter1", issue.Author.Login)
-}
-
-func TestBitbucketListIssues(t *testing.T) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /2.0/repositories/atlassian/stash/issues", func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(bbIssuesResponse{
-			Values: []bbIssue{
-				{ID: 1, Title: "First", State: "open"},
-				{ID: 2, Title: "Second", State: "new"},
-			},
-		})
-	})
-
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-	origAPI := bitbucketAPI
-	setBitbucketAPI(srv.URL + "/2.0")
-	defer setBitbucketAPI(origAPI)
-
-	s := &bitbucketIssueService{httpClient: srv.Client()}
-	issues, err := s.List(context.Background(), "atlassian", "stash", forge.ListIssueOpts{})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(issues) != 2 {
-		t.Fatalf("expected 2 issues, got %d", len(issues))
-	}
-	assertEqual(t, "issues[0].Title", "First", issues[0].Title)
-	assertEqual(t, "issues[0].State", "open", issues[0].State)
-	assertEqual(t, "issues[1].Title", "Second", issues[1].Title)
-	assertEqual(t, "issues[1].State", "open", issues[1].State) // "new" maps to "open"
-}
-
-func TestBitbucketCreateIssue(t *testing.T) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /2.0/repositories/atlassian/stash/issues", func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]any
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(bbIssue{
-			ID:    5,
-			Title: body["title"].(string),
-			State: "new",
-		})
-	})
-
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-	origAPI := bitbucketAPI
-	setBitbucketAPI(srv.URL + "/2.0")
-	defer setBitbucketAPI(origAPI)
-
-	s := &bitbucketIssueService{httpClient: srv.Client()}
-	issue, err := s.Create(context.Background(), "atlassian", "stash", forge.CreateIssueOpts{
-		Title: "New issue",
-		Body:  "Details",
-	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	assertEqualInt(t, "Number", 5, issue.Number)
-	assertEqual(t, "Title", "New issue", issue.Title)
-}
-
-func TestBitbucketCloseIssue(t *testing.T) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("PUT /2.0/repositories/atlassian/stash/issues/1", func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]any
-		_ = json.NewDecoder(r.Body).Decode(&body)
-		if body["state"] != "resolved" {
-			t.Errorf("expected state=resolved, got %v", body["state"])
+	for name, call := range calls {
+		if err := call(); !errors.Is(err, forge.ErrNotSupported) {
+			t.Errorf("%s: expected forge.ErrNotSupported, got %v", name, err)
 		}
-		w.WriteHeader(http.StatusNoContent)
-	})
-
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-	origAPI := bitbucketAPI
-	setBitbucketAPI(srv.URL + "/2.0")
-	defer setBitbucketAPI(origAPI)
-
-	s := &bitbucketIssueService{httpClient: srv.Client()}
-	if err := s.Close(context.Background(), "atlassian", "stash", 1); err != nil {
-		t.Fatalf("unexpected error: %v", err)
 	}
 }
 
-func TestBitbucketCreateComment(t *testing.T) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /2.0/repositories/atlassian/stash/issues/1/comments", func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusCreated)
-		_ = json.NewEncoder(w).Encode(bbComment{
-			ID: 10,
-			Content: struct {
-				Raw string `json:"raw"`
-			}{Raw: "A comment"},
-			User: &struct {
-				Username    string `json:"username"`
-				DisplayName string `json:"display_name"`
-				Links       struct {
-					HTML struct {
-						Href string `json:"href"`
-					} `json:"html"`
-					Avatar struct {
-						Href string `json:"href"`
-					} `json:"avatar"`
-				} `json:"links"`
-			}{Username: "commenter"},
-		})
-	})
-
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-	origAPI := bitbucketAPI
-	setBitbucketAPI(srv.URL + "/2.0")
-	defer setBitbucketAPI(origAPI)
-
-	s := &bitbucketIssueService{httpClient: srv.Client()}
-	comment, err := s.CreateComment(context.Background(), "atlassian", "stash", 1, "A comment")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if comment.ID != 10 {
-		t.Errorf("expected ID=10, got %d", comment.ID)
-	}
-	assertEqual(t, "Body", "A comment", comment.Body)
-	assertEqual(t, "Author.Login", "commenter", comment.Author.Login)
+func TestBitbucketIssueAndLabelListURLs(t *testing.T) {
+	f := New("", nil)
+	const repoURL = "https://bitbucket.org/atlassian/stash"
+	assertEqual(t, "Issues().ListURL", repoURL, f.Issues().ListURL(repoURL))
+	assertEqual(t, "Labels().ListURL", repoURL, f.Labels().ListURL(repoURL))
 }
