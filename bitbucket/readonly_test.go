@@ -34,8 +34,8 @@ func TestBitbucketReadOnlyHTTPClient(t *testing.T) {
 	}
 	assertEqual(t, "Login", "alice", u.Login)
 
-	if _, err := f.Issues().Create(ctx, "alice", "hello", forge.CreateIssueOpts{Title: "x"}); !errors.Is(err, forge.ErrReadOnly) {
-		t.Errorf("Issues().Create: err = %v, want ErrReadOnly", err)
+	if _, err := f.PullRequests().Create(ctx, "alice", "hello", forge.CreatePROpts{Title: "x", Head: "feature", Base: "main"}); !errors.Is(err, forge.ErrReadOnly) {
+		t.Errorf("PullRequests().Create: err = %v, want ErrReadOnly", err)
 	}
 	if err := f.Repos().Delete(ctx, "alice", "hello"); !errors.Is(err, forge.ErrReadOnly) {
 		t.Errorf("Repos().Delete: err = %v, want ErrReadOnly", err)
