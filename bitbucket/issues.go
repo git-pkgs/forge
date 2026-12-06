@@ -73,18 +73,7 @@ type bbComment struct {
 	Content struct {
 		Raw string `json:"raw"`
 	} `json:"content"`
-	User *struct {
-		Username    string `json:"username"`
-		DisplayName string `json:"display_name"`
-		Links       struct {
-			HTML struct {
-				Href string `json:"href"`
-			} `json:"html"`
-			Avatar struct {
-				Href string `json:"href"`
-			} `json:"avatar"`
-		} `json:"links"`
-	} `json:"user"`
+	User  *bbUser `json:"user"`
 	Links struct {
 		HTML struct {
 			Href string `json:"href"`
@@ -142,11 +131,7 @@ func convertBitbucketComment(bb bbComment) forge.Comment {
 		HTMLURL: bb.Links.HTML.Href,
 	}
 	if bb.User != nil {
-		result.Author = forge.User{
-			Login:     bb.User.Username,
-			AvatarURL: bb.User.Links.Avatar.Href,
-			HTMLURL:   bb.User.Links.HTML.Href,
-		}
+		result.Author = convertBitbucketUser(*bb.User)
 	}
 	if t, err := time.Parse(time.RFC3339, bb.CreatedOn); err == nil {
 		result.CreatedAt = t

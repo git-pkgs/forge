@@ -155,18 +155,7 @@ func TestBitbucketCreateComment(t *testing.T) {
 			Content: struct {
 				Raw string `json:"raw"`
 			}{Raw: "A comment"},
-			User: &struct {
-				Username    string `json:"username"`
-				DisplayName string `json:"display_name"`
-				Links       struct {
-					HTML struct {
-						Href string `json:"href"`
-					} `json:"html"`
-					Avatar struct {
-						Href string `json:"href"`
-					} `json:"avatar"`
-				} `json:"links"`
-			}{Username: "commenter"},
+			User: &bbUser{Nickname: "commenter"},
 		})
 	})
 
