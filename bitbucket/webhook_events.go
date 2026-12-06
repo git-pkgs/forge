@@ -18,12 +18,8 @@ type bbHookEvent struct {
 	action string
 }
 
-// bitbucketDeliveryEvents maps the X-Event-Key header onto normalized event
-// names. Bitbucket puts the action in the key, so it is mapped here too:
-// GitHub's name where there is an equivalent and the key's own suffix
-// otherwise. pullrequest:updated is sent both for edits and for new commits,
-// so it keeps updated rather than claiming edited or synchronize. Keys not
-// listed keep their name as the type.
+// pullrequest:updated is sent both for edits and for new commits, so it stays
+// updated rather than claiming edited or synchronize.
 var bitbucketDeliveryEvents = map[string]bbHookEvent{
 	"repo:push":                           {"push", ""},
 	"repo:fork":                           {"fork", ""},
