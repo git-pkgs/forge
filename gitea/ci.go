@@ -87,6 +87,9 @@ func (s *giteaCIService) ListRuns(ctx context.Context, owner, repo string, opts 
 		forgejo := false
 		for _, r := range resp.WorkflowRuns {
 			forgejo = forgejo || r.isForgejo()
+			if r.isForgejo() && opts.Workflow != "" && !isWorkflowFile(opts.Workflow) {
+				return nil, fmt.Errorf("list workflow runs: Forgejo needs the workflow's file name, such as ci.yml, not %q", opts.Workflow)
+			}
 			if matchesRunOpts(r, opts) {
 				all = append(all, convertActionRun(r))
 			}
@@ -123,15 +126,25 @@ func (s *giteaCIService) GetRun(ctx context.Context, owner, repo string, runID i
 	}
 	result := convertActionRun(&r)
 
-	var list actionJobList
-	query := url.Values{"page": {"1"}, "limit": {strconv.Itoa(defaultPageSize)}}
-	if _, err := s.getRepoJSON(ctx, "list workflow run jobs", owner, repo, path+"/jobs", query, &list); err == nil {
+	seen := 0
+	for page := 1; ; page++ {
+		var list actionJobList
+		query := url.Values{"page": {strconv.Itoa(page)}, "limit": {strconv.Itoa(defaultPageSize)}}
+		header, err := s.getRepoJSON(ctx, "list workflow run jobs", owner, repo, path+"/jobs", query, &list)
+		if err != nil {
+			break
+		}
 		for _, j := range list.jobs {
 			job := convertGiteaWorkflowJob(j)
 			if list.forgejo {
 				job.Status, job.Conclusion = forgejoActionStatus(j.Status)
 			}
 			result.Jobs = append(result.Jobs, job)
+		}
+		seen += len(list.jobs)
+		// Forgejo returns all jobs at once, whatever the page.
+		if list.forgejo || lastRunPage(header, len(list.jobs), defaultPageSize, seen, list.total) {
+			break
 		}
 	}
 

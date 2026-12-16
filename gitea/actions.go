@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -52,6 +53,7 @@ type actionRunList struct {
 // Forgejo returns as a plain array.
 type actionJobList struct {
 	jobs    []*gitea.ActionWorkflowJob
+	total   int64
 	forgejo bool
 }
 
@@ -64,7 +66,7 @@ func (l *actionJobList) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &resp); err != nil {
 		return err
 	}
-	l.jobs = resp.Jobs
+	l.jobs, l.total = resp.Jobs, resp.TotalCount
 	return nil
 }
 
@@ -115,6 +117,12 @@ func actionTime(t time.Time) *time.Time {
 	return &t
 }
 
+// isWorkflowFile reports whether workflow is a file name rather than the name
+// given inside the file. Forgejo only knows runs by the former.
+func isWorkflowFile(workflow string) bool {
+	return strings.HasSuffix(workflow, ".yml") || strings.HasSuffix(workflow, ".yaml")
+}
+
 // matchesRunOpts applies the filters Forgejo has no query parameter for, or
 // ignores in releases that predate the parameter.
 func matchesRunOpts(r *actionRun, opts forge.ListCIRunOpts) bool {
@@ -143,7 +151,7 @@ func actionRunQuery(opts forge.ListCIRunOpts, page, perPage int) url.Values {
 		q.Set("branch", opts.Branch)
 		q.Set("ref", "refs/heads/"+opts.Branch)
 	}
-	if opts.Workflow != "" {
+	if isWorkflowFile(opts.Workflow) {
 		q.Set("workflow_id", opts.Workflow)
 	}
 	if opts.Status != "" {
@@ -155,6 +163,9 @@ func actionRunQuery(opts forge.ListCIRunOpts, page, perPage int) url.Values {
 	return q
 }
 
+// nextLink matches the next relation, whose quotes are optional in RFC 8288.
+var nextLink = regexp.MustCompile(`(?i);\s*rel="?next\b`)
+
 // lastRunPage reports whether a page with got runs was the final one. seen
 // counts the runs since page 1, or is -1 if the listing started later.
 func lastRunPage(header http.Header, got, perPage, seen int, total int64) bool {
@@ -164,7 +175,7 @@ func lastRunPage(header http.Header, got, perPage, seen int, total int64) bool {
 	// Servers may clamp the page size, so a short page isn't always the last
 	// one. Gitea sends Link headers here, and Forgejo only the total.
 	if link := header.Get("Link"); link != "" {
-		return !strings.Contains(link, `rel="next"`)
+		return !nextLink.MatchString(link)
 	}
 	if seen >= 0 && total > 0 {
 		return int64(seen) >= total
@@ -203,14 +214,19 @@ func (s *giteaCIService) getRepoJSON(ctx context.Context, op, owner, repo, path 
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode >= http.StatusBadRequest {
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		var body struct {
 			Message string `json:"message"`
 		}
 		_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&body)
 		return nil, wrapErr(op, &gitea.Response{Response: resp}, errors.New(body.Message))
 	}
-	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+	// Reading everything first catches a transfer that fails after the JSON.
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	if err := json.Unmarshal(data, out); err != nil {
 		return nil, fmt.Errorf("%s: decoding response: %w", op, err)
 	}
 	return resp.Header, nil

@@ -251,10 +251,10 @@ func printPRChecks(result *prChecksResult) error {
 			lines = append(lines, fmt.Sprintf("status\t%s\t%s", s.State, s.Context))
 		}
 		for _, c := range result.CheckRuns {
-			lines = append(lines, fmt.Sprintf("check\t%s\t%s", c.Name, runDisplayStatus(c.Status, c.Conclusion)))
+			lines = append(lines, fmt.Sprintf("check\t%s\t%s", output.Sanitize(c.Name), runDisplayStatus(c.Status, c.Conclusion)))
 		}
 		for _, r := range result.CIRuns {
-			lines = append(lines, fmt.Sprintf("ci\t%d\t%s\t%s", r.ID, r.Title, runDisplayStatus(r.Status, r.Conclusion)))
+			lines = append(lines, fmt.Sprintf("ci\t%d\t%s\t%s", r.ID, output.Sanitize(r.Title), runDisplayStatus(r.Status, r.Conclusion)))
 		}
 		p.PrintPlain(lines)
 		return prChecksExitError(result)
@@ -301,7 +301,7 @@ func printPRChecks(result *prChecksResult) error {
 			for i, c := range result.CheckRuns {
 				rows[i] = []string{
 					strconv.FormatInt(c.ID, 10),
-					c.Name,
+					output.Sanitize(c.Name),
 					string(c.Status),
 					string(c.Conclusion),
 					c.HTMLURL,
@@ -326,7 +326,7 @@ func printPRChecks(result *prChecksResult) error {
 				}
 				rows[i] = []string{
 					strconv.FormatInt(r.ID, 10),
-					r.Title,
+					output.Sanitize(r.Title),
 					runDisplayStatus(r.Status, r.Conclusion),
 					r.Branch,
 					r.Event,

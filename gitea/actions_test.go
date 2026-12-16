@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -224,5 +225,70 @@ func TestActionTime(t *testing.T) {
 	}
 	if got := actionTime(time.Unix(1, 0)); got == nil || got.Unix() != 1 {
 		t.Errorf("got %v", got)
+	}
+}
+
+func TestForgejoCIListRunsWorkflowName(t *testing.T) {
+	ci := serveRuns(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("workflow_id") {
+			t.Error("a workflow name was sent as workflow_id")
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"total_count": 1, "workflow_runs": []any{forgejoRun(1, "success", "main", "ci.yml", "alice")},
+		})
+	})
+	_, err := ci.ListRuns(context.Background(), "o", "r", forge.ListCIRunOpts{Workflow: "CI"})
+	if err == nil || !strings.Contains(err.Error(), "file name") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestGiteaCIListRunsRejectsIncompleteResponses(t *testing.T) {
+	const runs = `{"total_count":0,"workflow_runs":[]}`
+	for name, handler := range map[string]http.HandlerFunc{
+		"cut off": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Length", "1000")
+			_, _ = w.Write([]byte(runs))
+		},
+		"not OK": func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusMultipleChoices)
+			_, _ = w.Write([]byte(runs))
+		},
+	} {
+		if _, err := serveRuns(t, handler).ListRuns(context.Background(), "o", "r", forge.ListCIRunOpts{}); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}
+
+func TestLastRunPageLink(t *testing.T) {
+	for link, want := range map[string]bool{
+		`<https://x.test/?page=2>; rel="next"`:                                       false,
+		`<https://x.test/?page=2>; rel=next`:                                         false,
+		`<https://x.test/?page=1>; rel="prev",<https://x.test/?next=1>; rel="first"`: true,
+	} {
+		if got := lastRunPage(http.Header{"Link": {link}}, 50, 50, -1, 0); got != want {
+			t.Errorf("lastRunPage with %s = %v, want %v", link, got, want)
+		}
+	}
+}
+
+func TestGiteaCIGetRunListsAllJobs(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/repos/o/r/actions/runs/1", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"id":1}`))
+	})
+	mux.HandleFunc("GET /api/v1/repos/o/r/actions/runs/1/jobs", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"total_count":2,"jobs":[{"id":` + r.URL.Query().Get("page") + `}]}`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	run, err := New(srv.URL, "", nil).CI().GetRun(context.Background(), "o", "r", 1)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(run.Jobs) != 2 || run.Jobs[0].ID != 1 || run.Jobs[1].ID != 2 {
+		t.Errorf("want jobs 1 and 2, got %+v", run.Jobs)
 	}
 }
