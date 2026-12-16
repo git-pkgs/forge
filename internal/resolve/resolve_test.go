@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -156,7 +157,7 @@ func clearTokenEnv(t *testing.T) {
 	for _, v := range []string{
 		"GITHUB_TOKEN", "GH_TOKEN",
 		"GITLAB_TOKEN", "GLAB_TOKEN",
-		"FORGEJO_TOKEN", "GITEA_TOKEN", "BITBUCKET_TOKEN", "TANGLED_TOKEN", "UPSTREAM_TOKEN",
+		"FORGEJO_TOKEN", "GITEA_TOKEN", "CODEFLOE_TOKEN", "BITBUCKET_TOKEN", "TANGLED_TOKEN", "UPSTREAM_TOKEN",
 		"FORGE_TOKEN",
 	} {
 		t.Setenv(v, "")
@@ -165,6 +166,9 @@ func clearTokenEnv(t *testing.T) {
 
 func TestTokenForDomain(t *testing.T) {
 	clearTokenEnv(t)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	config.ResetCache()
+	t.Cleanup(config.ResetCache)
 
 	// With no env vars set, should return empty
 	got := TokenForDomain("example.com")
@@ -223,6 +227,19 @@ func TestTokenForDomain(t *testing.T) {
 	if got != "forgejo-tok" {
 		t.Errorf("expected forgejo-tok to override gitea-tok, got %q", got)
 	}
+
+	// CodeFloe has its own variable, so a Codeberg token is never sent to it.
+	if got = TokenForDomain("codefloe.com"); got != "" {
+		t.Errorf("expected no codefloe.com token from FORGEJO_TOKEN, got %q", got)
+	}
+	t.Setenv("CODEFLOE_TOKEN", "codefloe-tok")
+	if got = TokenForDomain("codefloe.com"); got != "codefloe-tok" {
+		t.Errorf("expected codefloe-tok, got %q", got)
+	}
+	if got = TokenForDomain("CodeFloe.com"); got != "codefloe-tok" {
+		t.Errorf("expected codefloe-tok for a mixed-case host, got %q", got)
+	}
+	t.Setenv("CODEFLOE_TOKEN", "")
 	t.Setenv("FORGEJO_TOKEN", "")
 	t.Setenv("GITEA_TOKEN", "")
 
@@ -1443,4 +1460,33 @@ func restoreRemote(t *testing.T) {
 	t.Helper()
 	oldName, oldChosen := remoteName, remoteChosen
 	t.Cleanup(func() { remoteName, remoteChosen = oldName, oldChosen })
+}
+
+// A token command may prompt or block, so it must only run for its own host.
+func TestNewClientRunsOnlyOwnTokenCommand(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX shell command")
+	}
+	clearTokenEnv(t)
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "ran")
+	if err := os.MkdirAll(filepath.Join(dir, "forge"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := "[codefloe.com]\ntoken-cmd = echo x >> '" + marker + "'; echo secret\n"
+	if err := os.WriteFile(filepath.Join(dir, "forge", "config"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	config.ResetCache()
+	t.Cleanup(config.ResetCache)
+
+	newClient("github.com")
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("the codefloe.com token command ran for github.com")
+	}
+	newClient("codefloe.com")
+	if _, err := os.Stat(marker); err != nil {
+		t.Error("the codefloe.com token command did not run for codefloe.com")
+	}
 }
