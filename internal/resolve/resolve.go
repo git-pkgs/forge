@@ -463,7 +463,15 @@ func newClientForBaseURL(domain, baseURL string) *forges.Client {
 	opts = append(opts, forges.WithHTTPClient(hc))
 
 	// Register default forges first, so config-based registrations override them.
-	for d, f := range factory.DefaultForges(TokenForDomain, hc) {
+	// Only domain's forge is used, so the others get no token. Looking theirs up
+	// could run their token commands.
+	defaultToken := func(d string) string {
+		if strings.EqualFold(d, domain) {
+			return token
+		}
+		return ""
+	}
+	for d, f := range factory.DefaultForges(defaultToken, hc) {
 		opts = append(opts, forges.WithForge(d, f))
 	}
 
@@ -574,7 +582,7 @@ func TokenForDomain(domain string) string {
 // TokenForDomainEnv looks up a token from environment variables only.
 // Checks domain-specific variables first, then falls back to FORGE_TOKEN.
 func TokenForDomainEnv(domain string) string {
-	switch domain {
+	switch strings.ToLower(domain) {
 	case "github.com":
 		if t := os.Getenv("GITHUB_TOKEN"); t != "" {
 			return t
