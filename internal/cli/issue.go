@@ -35,6 +35,7 @@ func init() {
 	issueCmd.AddCommand(issueCommentCmd())
 	issueCmd.AddCommand(issueReactionsCmd())
 	issueCmd.AddCommand(issueReactCmd())
+	issueCmd.AddCommand(issueMoveCmd())
 }
 
 func issueViewCmd() *cobra.Command {

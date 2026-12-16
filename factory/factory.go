@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/git-pkgs/forge"
+	"github.com/git-pkgs/forge/arbinel"
 	"github.com/git-pkgs/forge/bitbucket"
 	"github.com/git-pkgs/forge/gerrit"
 	"github.com/git-pkgs/forge/gitea"
@@ -36,7 +37,7 @@ func DefaultForges(token func(domain string) string, hc *http.Client) map[string
 		"github.com":    github.New(token("github.com"), hc),
 		"gitlab.com":    gitlab.New("https://gitlab.com", token("gitlab.com"), hc),
 		"codeberg.org":  gitea.New("https://codeberg.org", token("codeberg.org"), hc),
-		"codefloe.com":  gitea.New("https://codefloe.com", token("codefloe.com"), hc),
+		"codefloe.com":  arbinel.New("https://codefloe.com", token("codefloe.com"), hc),
 		"bitbucket.org": bitbucket.New(token("bitbucket.org"), hc),
 		"tangled.org":   tangled.New("https://tangled.org", token("tangled.org"), hc),
 		// Upstream serves GitHub's REST API at /api/v3.

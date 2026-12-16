@@ -345,6 +345,7 @@ func TestDomain(t *testing.T) {
 		{"gitlab", "gitlab.com"},
 		{"gitea", "codeberg.org"},
 		{"forgejo", "codeberg.org"},
+		{"arbinel", "codefloe.com"},
 		{"bitbucket", "bitbucket.org"},
 		{"gerrit", ""},
 		{"tangled", "tangled.org"},
@@ -1488,5 +1489,23 @@ func TestNewClientRunsOnlyOwnTokenCommand(t *testing.T) {
 	newClient("codefloe.com")
 	if _, err := os.Stat(marker); err != nil {
 		t.Error("the codefloe.com token command did not run for codefloe.com")
+	}
+}
+
+// --forge-type arbinel selects the backend for hosts detection can't tell from
+// Forgejo, and codefloe.com uses it by default.
+func TestArbinelBackendSelected(t *testing.T) {
+	if _, ok := forgeForType("arbinel", "https://git.example.com", "", nil).(forges.IssueMover); !ok {
+		t.Error("type arbinel: forge does not implement IssueMover")
+	}
+	if _, ok := forgeForType("forgejo", "https://git.example.com", "", nil).(forges.IssueMover); ok {
+		t.Error("type forgejo: forge implements IssueMover")
+	}
+	f, err := newClient("codefloe.com").ForgeFor("codefloe.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.(forges.IssueMover); !ok {
+		t.Error("codefloe.com: forge does not implement IssueMover")
 	}
 }
