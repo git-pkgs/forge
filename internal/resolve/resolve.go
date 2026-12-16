@@ -596,6 +596,10 @@ func TokenForDomainEnv(domain string) string {
 		if t := os.Getenv("GITEA_TOKEN"); t != "" {
 			return t
 		}
+	case "codefloe.com":
+		if t := os.Getenv("CODEFLOE_TOKEN"); t != "" {
+			return t
+		}
 	case "bitbucket.org":
 		if t := os.Getenv("BITBUCKET_TOKEN"); t != "" {
 			return t

@@ -156,7 +156,7 @@ func clearTokenEnv(t *testing.T) {
 	for _, v := range []string{
 		"GITHUB_TOKEN", "GH_TOKEN",
 		"GITLAB_TOKEN", "GLAB_TOKEN",
-		"FORGEJO_TOKEN", "GITEA_TOKEN", "BITBUCKET_TOKEN", "TANGLED_TOKEN", "UPSTREAM_TOKEN",
+		"FORGEJO_TOKEN", "GITEA_TOKEN", "CODEFLOE_TOKEN", "BITBUCKET_TOKEN", "TANGLED_TOKEN", "UPSTREAM_TOKEN",
 		"FORGE_TOKEN",
 	} {
 		t.Setenv(v, "")
@@ -223,6 +223,16 @@ func TestTokenForDomain(t *testing.T) {
 	if got != "forgejo-tok" {
 		t.Errorf("expected forgejo-tok to override gitea-tok, got %q", got)
 	}
+
+	// CodeFloe has its own variable, so a Codeberg token is never sent to it.
+	if got = TokenForDomain("codefloe.com"); got != "" {
+		t.Errorf("expected no codefloe.com token from FORGEJO_TOKEN, got %q", got)
+	}
+	t.Setenv("CODEFLOE_TOKEN", "codefloe-tok")
+	if got = TokenForDomain("codefloe.com"); got != "codefloe-tok" {
+		t.Errorf("expected codefloe-tok, got %q", got)
+	}
+	t.Setenv("CODEFLOE_TOKEN", "")
 	t.Setenv("FORGEJO_TOKEN", "")
 	t.Setenv("GITEA_TOKEN", "")
 
