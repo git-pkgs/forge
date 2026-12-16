@@ -3,7 +3,10 @@ package gitea
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
+	"net/url"
+	"strconv"
 
 	forge "github.com/git-pkgs/forge"
 
@@ -12,10 +15,11 @@ import (
 
 type giteaCIService struct {
 	client *gitea.Client
+	forge  *giteaForge
 }
 
 func (f *giteaForge) CI() forge.CIService {
-	return &giteaCIService{client: f.client}
+	return &giteaCIService{client: f.client, forge: f}
 }
 
 func convertGiteaWorkflowRun(r *gitea.ActionWorkflowRun) forge.CIRun {
@@ -68,39 +72,40 @@ func convertGiteaWorkflowJob(j *gitea.ActionWorkflowJob) forge.CIJob {
 	return job
 }
 
-func (s *giteaCIService) ListRuns(_ context.Context, owner, repo string, opts forge.ListCIRunOpts) ([]forge.CIRun, error) {
+func (s *giteaCIService) ListRuns(ctx context.Context, owner, repo string, opts forge.ListCIRunOpts) ([]forge.CIRun, error) {
 	perPage := pageSize(opts.PerPage)
-	page := opts.Page
-	if page <= 0 {
-		page = 1
-	}
-
-	gOpts := gitea.ListRepoActionRunsOptions{
-		ListOptions: gitea.ListOptions{Page: page, PageSize: perPage},
-	}
-	if opts.Branch != "" {
-		gOpts.Branch = opts.Branch
-	}
-	if opts.Status != "" {
-		gOpts.Status = opts.Status
-	}
-	if opts.User != "" {
-		gOpts.Actor = opts.User
-	}
+	first := max(opts.Page, 1)
 
 	var all []forge.CIRun
-	for {
-		resp, httpResp, err := s.client.ListRepoActionRuns(owner, repo, gOpts)
+	seen := 0
+	for page := first; ; page++ {
+		var resp actionRunList
+		header, err := s.getRepoJSON(ctx, "list workflow runs", owner, repo, "actions/runs", actionRunQuery(opts, page, perPage), &resp)
 		if err != nil {
-			return nil, wrapErr("list workflow runs", httpResp, err)
+			return nil, err
 		}
+		forgejo := false
 		for _, r := range resp.WorkflowRuns {
-			all = append(all, convertGiteaWorkflowRun(r))
+			forgejo = forgejo || r.isForgejo()
+			if matchesRunOpts(r, opts) {
+				all = append(all, convertActionRun(r))
+			}
 		}
-		if lastPage(httpResp, len(resp.WorkflowRuns), perPage) || (opts.Limit > 0 && len(all) >= opts.Limit) {
+		got := len(resp.WorkflowRuns)
+		seen += got
+		fromStart := seen
+		if first > 1 {
+			fromStart = -1
+		}
+		if lastRunPage(header, got, perPage, fromStart, resp.TotalCount) || (opts.Limit > 0 && len(all) >= opts.Limit) {
 			break
 		}
-		gOpts.Page++
+		if forgejo && opts.User != "" && opts.Limit > 0 && seen >= maxUserFilterRuns {
+			if len(all) == 0 {
+				return nil, fmt.Errorf("list workflow runs: none of the latest %d runs are by %s", seen, opts.User)
+			}
+			break
+		}
 	}
 
 	if opts.Limit > 0 && len(all) > opts.Limit {
@@ -110,17 +115,23 @@ func (s *giteaCIService) ListRuns(_ context.Context, owner, repo string, opts fo
 	return all, nil
 }
 
-func (s *giteaCIService) GetRun(_ context.Context, owner, repo string, runID int64) (*forge.CIRun, error) {
-	r, resp, err := s.client.GetRepoActionRun(owner, repo, runID)
-	if err != nil {
-		return nil, wrapErr("get workflow run", resp, err)
+func (s *giteaCIService) GetRun(ctx context.Context, owner, repo string, runID int64) (*forge.CIRun, error) {
+	path := fmt.Sprintf("actions/runs/%d", runID)
+	var r actionRun
+	if _, err := s.getRepoJSON(ctx, "get workflow run", owner, repo, path, nil, &r); err != nil {
+		return nil, err
 	}
-	result := convertGiteaWorkflowRun(r)
+	result := convertActionRun(&r)
 
-	jobs, _, err := s.client.ListRepoActionRunJobs(owner, repo, runID, gitea.ListRepoActionJobsOptions{})
-	if err == nil {
-		for _, j := range jobs.Jobs {
-			result.Jobs = append(result.Jobs, convertGiteaWorkflowJob(j))
+	var list actionJobList
+	query := url.Values{"page": {"1"}, "limit": {strconv.Itoa(defaultPageSize)}}
+	if _, err := s.getRepoJSON(ctx, "list workflow run jobs", owner, repo, path+"/jobs", query, &list); err == nil {
+		for _, j := range list.jobs {
+			job := convertGiteaWorkflowJob(j)
+			if list.forgejo {
+				job.Status, job.Conclusion = forgejoActionStatus(j.Status)
+			}
+			result.Jobs = append(result.Jobs, job)
 		}
 	}
 

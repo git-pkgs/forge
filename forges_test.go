@@ -396,6 +396,50 @@ func TestDetectForgeTypeForgejoAPI(t *testing.T) {
 	}
 }
 
+// Current Forgejo releases answer Gitea's version endpoint with a version that
+// doesn't name Forgejo, so only Forgejo's own endpoint tells them apart.
+func TestDetectForgeTypeForgejoOwnAPI(t *testing.T) {
+	version := func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, `{"version":"17.0.2+gitea-1.22.0"}`)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/version", version)
+	mux.HandleFunc("GET /api/forgejo/v1/version", version)
+
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	ft, err := DetectForgeType(context.Background(), srv.URL)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if ft != Forgejo {
+		t.Errorf("want Forgejo, got %s", ft)
+	}
+}
+
+// A server that answers every path with a web page is not Forgejo.
+func TestDetectForgeTypeForgejoCatchAllPage(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, "<html></html>")
+	})
+	mux.HandleFunc("GET /api/v1/version", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, `{"version":"1.26.0"}`)
+	})
+
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	ft, err := DetectForgeType(context.Background(), srv.URL)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if ft != Gitea {
+		t.Errorf("want Gitea, got %s", ft)
+	}
+}
+
 func TestDetectForgeTypeGitLabAPI(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {

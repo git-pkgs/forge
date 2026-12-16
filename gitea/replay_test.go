@@ -66,3 +66,30 @@ func TestReplayGetFile(t *testing.T) {
 		t.Errorf("Content does not look like the decoded license: %q", file.Content)
 	}
 }
+
+// code.forgejo.org has public Actions runs, which codeberg.org does not.
+func TestReplayGetForgejoRun(t *testing.T) {
+	f := New("https://code.forgejo.org", "", httpreplay.Client(t))
+	run, err := f.CI().GetRun(context.Background(), "forgejo", "runner", 204846)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if run.Title == "" || len(run.SHA) != 40 || run.Author.Login == "" {
+		t.Errorf("run missing title, SHA or author: %+v", run)
+	}
+	assertEqual(t, "Branch", "main", run.Branch)
+	assertEqual(t, "Status", "completed", run.Status)
+	assertEqual(t, "Conclusion", "failure", run.Conclusion)
+	if run.CreatedAt.IsZero() || run.FinishedAt == nil {
+		t.Errorf("run missing times: %+v", run)
+	}
+	if len(run.Jobs) == 0 {
+		t.Fatal("run has no jobs")
+	}
+	for _, j := range run.Jobs {
+		if j.ID == 0 || j.Name == "" || j.Status != forge.CIStatusCompleted || j.Conclusion == "" {
+			t.Errorf("job missing fields: %+v", j)
+		}
+	}
+}
