@@ -19,14 +19,16 @@ import (
 	"code.gitea.io/sdk/gitea"
 )
 
-// maxUserFilterRuns caps how far back a limited listing looks for a user's runs
-// on Forgejo, which can't filter by user. Without it, a user with few or no
-// runs would cost a request for every page of the repository's history.
-const maxUserFilterRuns = 1000
+// maxFilteredRuns caps how many runs a filtered listing searches on Forgejo,
+// which filters by user only locally, and by branch, SHA and workflow only
+// locally in older releases. Without it, a filter with few or no matches
+// would cost a request for every page of the repository's history.
+const maxFilteredRuns = 1000
 
-// actionRun decodes a workflow run from either Gitea or Forgejo. They serve
-// runs at the same path with different field names, and the Gitea SDK only
-// knows Gitea's, so the fields below add Forgejo's.
+// maxActionsResponseBytes caps the body of a run or job listing.
+const maxActionsResponseBytes = 16 << 20
+
+// actionRun decodes a workflow run from either Gitea or Forgejo.
 type actionRun struct {
 	gitea.ActionWorkflowRun
 
@@ -129,7 +131,13 @@ func matchesRunOpts(r *actionRun, opts forge.ListCIRunOpts) bool {
 	if !r.isForgejo() {
 		return true
 	}
-	if opts.Branch != "" && r.PrettyRef != opts.Branch {
+	// Forgejo stores a pull_request run under refs/pull/<n>/head, so a branch
+	// misses it while the SHA matches.
+	if opts.SHA != "" {
+		if !strings.EqualFold(r.CommitSHA, opts.SHA) {
+			return false
+		}
+	} else if opts.Branch != "" && r.PrettyRef != opts.Branch {
 		return false
 	}
 	if opts.Workflow != "" && r.WorkflowID != opts.Workflow {
@@ -147,7 +155,9 @@ func actionRunQuery(opts forge.ListCIRunOpts, page, perPage int) url.Values {
 		"limit": {strconv.Itoa(perPage)},
 	}
 	// Gitea and Forgejo name these differently and each ignores the other's.
-	if opts.Branch != "" {
+	if opts.SHA != "" {
+		q.Set("head_sha", opts.SHA)
+	} else if opts.Branch != "" {
 		q.Set("branch", opts.Branch)
 		q.Set("ref", "refs/heads/"+opts.Branch)
 	}
@@ -161,6 +171,12 @@ func actionRunQuery(opts forge.ListCIRunOpts, page, perPage int) url.Values {
 		q.Set("actor", opts.User)
 	}
 	return q
+}
+
+// filtersRuns reports whether opts holds a filter that Forgejo may apply only
+// locally.
+func filtersRuns(opts forge.ListCIRunOpts) bool {
+	return opts.Branch != "" || opts.SHA != "" || opts.Workflow != "" || opts.User != ""
 }
 
 // nextLink matches the next relation, whose quotes are optional in RFC 8288.
@@ -221,10 +237,12 @@ func (s *giteaCIService) getRepoJSON(ctx context.Context, op, owner, repo, path 
 		_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&body)
 		return nil, wrapErr(op, &gitea.Response{Response: resp}, errors.New(body.Message))
 	}
-	// Reading everything first catches a transfer that fails after the JSON.
-	data, err := io.ReadAll(resp.Body)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxActionsResponseBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	if len(data) > maxActionsResponseBytes {
+		return nil, fmt.Errorf("%s: response exceeds %d bytes", op, maxActionsResponseBytes)
 	}
 	if err := json.Unmarshal(data, out); err != nil {
 		return nil, fmt.Errorf("%s: decoding response: %w", op, err)

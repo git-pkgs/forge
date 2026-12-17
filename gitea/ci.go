@@ -3,6 +3,7 @@ package gitea
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -84,9 +85,12 @@ func (s *giteaCIService) ListRuns(ctx context.Context, owner, repo string, opts 
 		if err != nil {
 			return nil, err
 		}
-		forgejo := false
-		for _, r := range resp.WorkflowRuns {
-			forgejo = forgejo || r.isForgejo()
+		runs := resp.WorkflowRuns
+		capped := len(runs) > 0 && runs[0].isForgejo() && filtersRuns(opts) && seen+len(runs) >= maxFilteredRuns
+		if capped {
+			runs = runs[:maxFilteredRuns-seen]
+		}
+		for _, r := range runs {
 			if r.isForgejo() && opts.Workflow != "" && !isWorkflowFile(opts.Workflow) {
 				return nil, fmt.Errorf("list workflow runs: Forgejo needs the workflow's file name, such as ci.yml, not %q", opts.Workflow)
 			}
@@ -100,13 +104,7 @@ func (s *giteaCIService) ListRuns(ctx context.Context, owner, repo string, opts 
 		if first > 1 {
 			fromStart = -1
 		}
-		if lastRunPage(header, got, perPage, fromStart, resp.TotalCount) || (opts.Limit > 0 && len(all) >= opts.Limit) {
-			break
-		}
-		if forgejo && opts.User != "" && opts.Limit > 0 && seen >= maxUserFilterRuns {
-			if len(all) == 0 {
-				return nil, fmt.Errorf("list workflow runs: none of the latest %d runs are by %s", seen, opts.User)
-			}
+		if capped || lastRunPage(header, got, perPage, fromStart, resp.TotalCount) || (opts.Limit > 0 && len(all) >= opts.Limit) {
 			break
 		}
 	}
@@ -132,7 +130,11 @@ func (s *giteaCIService) GetRun(ctx context.Context, owner, repo string, runID i
 		query := url.Values{"page": {strconv.Itoa(page)}, "limit": {strconv.Itoa(defaultPageSize)}}
 		header, err := s.getRepoJSON(ctx, "list workflow run jobs", owner, repo, path+"/jobs", query, &list)
 		if err != nil {
-			break
+			// Servers without the jobs endpoint answer 404 on page 1.
+			if page == 1 && errors.Is(err, forge.ErrNotFound) {
+				break
+			}
+			return nil, err
 		}
 		for _, j := range list.jobs {
 			job := convertGiteaWorkflowJob(j)

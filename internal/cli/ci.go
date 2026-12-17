@@ -103,7 +103,7 @@ func ciListCmd() *cobra.Command {
 	cmd.Flags().StringVarP(&flagBranch, "branch", "b", "", "Filter by branch")
 	cmd.Flags().StringVarP(&flagStatus, "status", "s", "", "Filter by status")
 	cmd.Flags().StringVarP(&flagUser, "user", "u", "", "Filter by user")
-	cmd.Flags().StringVar(&flagWorkflow, "workflow", "", "Filter by workflow name or file")
+	cmd.Flags().StringVar(&flagWorkflow, "workflow", "", "Filter by workflow name or file (Forgejo needs the file name, such as ci.yml)")
 	cmd.Flags().IntVarP(&flagLimit, "limit", "L", defaultCIRunLimit, "Maximum number of runs")
 	return cmd
 }

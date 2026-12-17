@@ -70,7 +70,6 @@ func detectFromAPI(ctx context.Context, client *http.Client, baseURL string) (Fo
 		return Forgejo, nil
 	}
 
-	// Try Gitea /api/v1/version
 	if ft, err := probeGiteaAPI(ctx, client, baseURL); err == nil {
 		return ft, nil
 	}

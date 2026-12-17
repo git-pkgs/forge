@@ -473,6 +473,7 @@ type CIJob struct {
 // ListCIRunOpts holds options for listing CI runs.
 type ListCIRunOpts struct {
 	Branch   string
+	SHA      string // head commit; replaces Branch where the backend filters on it
 	Status   string
 	User     string
 	Workflow string

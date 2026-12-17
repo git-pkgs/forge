@@ -114,6 +114,7 @@ no check failed but some are still pending.`,
 			if pr.Head.Ref != "" && !isFullRef(pr.Head.Ref) {
 				runs, err := forge.CI().ListRuns(cmd.Context(), owner, repoName, forges.ListCIRunOpts{
 					Branch: pr.Head.Ref,
+					SHA:    pr.Head.SHA,
 					Limit:  defaultPRChecksRunLimit,
 				})
 				if err != nil {

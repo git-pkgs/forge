@@ -201,22 +201,95 @@ func TestForgejoCIListRunsStartPage(t *testing.T) {
 	assertEqualInt(t, "len(runs)", 1, len(runs))
 }
 
-func TestForgejoCIListRunsUserSearchIsCapped(t *testing.T) {
+func TestForgejoCIListRunsSearchIsCapped(t *testing.T) {
+	for name, opts := range map[string]forge.ListCIRunOpts{
+		"branch":   {Branch: "rare", Limit: 20},
+		"sha":      {SHA: "def456", Limit: 20},
+		"workflow": {Workflow: "rare.yml", Limit: 20},
+		"user":     {User: "alice", Limit: 20},
+		"no limit": {Branch: "rare"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			requests := 0
+			ci := serveRuns(t, func(w http.ResponseWriter, _ *http.Request) {
+				requests++
+				runs := make([]any, defaultPageSize)
+				for i := range runs {
+					runs[i] = forgejoRun(i+1, "success", "main", "ci.yml", "bob")
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 100000, "workflow_runs": runs})
+			})
+			runs, err := ci.ListRuns(context.Background(), "o", "r", opts)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			assertEqualInt(t, "len(runs)", 0, len(runs))
+			assertEqualInt(t, "requests", maxFilteredRuns/defaultPageSize, requests)
+		})
+	}
+}
+
+// A match past the cap on the last page searched is left out.
+func TestForgejoCIListRunsCapIsExact(t *testing.T) {
+	const perPage = 30
 	requests := 0
-	ci := serveRuns(t, func(w http.ResponseWriter, _ *http.Request) {
+	ci := serveRuns(t, func(w http.ResponseWriter, r *http.Request) {
 		requests++
-		runs := make([]any, defaultPageSize)
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		runs := make([]any, perPage)
 		for i := range runs {
-			runs[i] = forgejoRun(i+1, "success", "main", "ci.yml", "bob")
+			rank := (page-1)*perPage + i + 1
+			user := "bob"
+			if rank == maxFilteredRuns+1 {
+				user = "alice"
+			}
+			runs[i] = forgejoRun(rank, "success", "main", "ci.yml", user)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 100000, "workflow_runs": runs})
 	})
-	_, err := ci.ListRuns(context.Background(), "o", "r", forge.ListCIRunOpts{User: "alice", Limit: 20})
-	if err == nil {
-		t.Fatal("expected an error")
+	runs, err := ci.ListRuns(context.Background(), "o", "r", forge.ListCIRunOpts{User: "alice", Limit: 1, PerPage: perPage})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
 	}
-	assertEqual(t, "error", "list workflow runs: none of the latest 1000 runs are by alice", err.Error())
-	assertEqualInt(t, "requests", maxUserFilterRuns/defaultPageSize, requests)
+	assertEqualInt(t, "len(runs)", 0, len(runs))
+	assertEqualInt(t, "requests", (maxFilteredRuns+perPage-1)/perPage, requests)
+}
+
+// Forgejo stores a pull_request run under the pull request's ref, so only the
+// SHA finds it.
+func TestForgejoCIListRunsBySHA(t *testing.T) {
+	ci := serveRuns(t, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		assertEqual(t, "head_sha", "def456", q.Get("head_sha"))
+		assertEqual(t, "ref", "", q.Get("ref"))
+		assertEqual(t, "branch", "", q.Get("branch"))
+		pr := forgejoRun(2, "success", "#12", "ci.yml", "alice")
+		pr["commit_sha"] = "def456"
+		pr["event"] = "pull_request"
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"total_count":   2,
+			"workflow_runs": []any{pr, forgejoRun(1, "success", "feature", "ci.yml", "alice")},
+		})
+	})
+	runs, err := ci.ListRuns(context.Background(), "o", "r", forge.ListCIRunOpts{Branch: "feature", SHA: "def456", Limit: 20})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(runs) != 1 || runs[0].ID != 2 || runs[0].Branch != "#12" {
+		t.Errorf("want only run 2 on #12, got %+v", runs)
+	}
+}
+
+func TestGiteaCIListRunsRejectsLargeResponses(t *testing.T) {
+	ci := serveRuns(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"workflow_runs":[],"pad":"`))
+		_, _ = w.Write([]byte(strings.Repeat("x", maxActionsResponseBytes)))
+		_, _ = w.Write([]byte(`"}`))
+	})
+	_, err := ci.ListRuns(context.Background(), "o", "r", forge.ListCIRunOpts{})
+	if err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("want a size error, got %v", err)
+	}
 }
 
 func TestActionTime(t *testing.T) {
@@ -291,4 +364,42 @@ func TestGiteaCIGetRunListsAllJobs(t *testing.T) {
 	if len(run.Jobs) != 2 || run.Jobs[0].ID != 1 || run.Jobs[1].ID != 2 {
 		t.Errorf("want jobs 1 and 2, got %+v", run.Jobs)
 	}
+}
+
+func TestGiteaCIGetRunJobErrors(t *testing.T) {
+	serve := func(t *testing.T, jobs http.HandlerFunc) forge.CIService {
+		t.Helper()
+		mux := http.NewServeMux()
+		mux.HandleFunc("GET /api/v1/repos/o/r/actions/runs/1", func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"id":1}`))
+		})
+		mux.HandleFunc("GET /api/v1/repos/o/r/actions/runs/1/jobs", jobs)
+		srv := httptest.NewServer(mux)
+		t.Cleanup(srv.Close)
+		return New(srv.URL, "", nil).CI()
+	}
+
+	t.Run("no jobs endpoint", func(t *testing.T) {
+		ci := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+		})
+		run, err := ci.GetRun(context.Background(), "o", "r", 1)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		assertEqualInt(t, "len(jobs)", 0, len(run.Jobs))
+	})
+
+	t.Run("failure on page 2", func(t *testing.T) {
+		ci := serve(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Query().Get("page") != "1" {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			_, _ = w.Write([]byte(`{"total_count":2,"jobs":[{"id":1}]}`))
+		})
+		if _, err := ci.GetRun(context.Background(), "o", "r", 1); err == nil {
+			t.Fatal("expected an error")
+		}
+	})
 }
