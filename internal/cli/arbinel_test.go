@@ -288,3 +288,53 @@ func TestArbinelCommandsNotSupported(t *testing.T) {
 		}
 	}
 }
+
+func TestPRConflictFileExport(t *testing.T) {
+	conflicts := testConflicts()
+	conflicts.Files[0].MarkerSize = maxMarkerSize + 1
+	conflicts.Files[1].Segments = nil
+	m := &arbinelMock{conflicts: conflicts}
+	if _, err := runWith(t, m, prConflictsCmd(), "4", "a.txt"); err == nil || !strings.Contains(err.Error(), "conflict markers in a.txt") {
+		t.Errorf("large markers: err = %v", err)
+	}
+	if _, err := runWith(t, m, prConflictsCmd(), "4", "b.txt"); err == nil || err.Error() != "the server sent no content for b.txt" {
+		t.Errorf("no segments: err = %v", err)
+	}
+
+	old := flagOutput
+	flagOutput = "json"
+	t.Cleanup(func() { flagOutput = old })
+	out, err := runWith(t, &arbinelMock{conflicts: testConflicts()}, prConflictsCmd(), "4", "a.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"head_sha": "head1"`, `"base_sha": "base1"`, `"path": "a.txt"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("JSON misses %s:\n%s", want, out)
+		}
+	}
+}
+
+func TestPRResolveFileWithEquals(t *testing.T) {
+	local := filepath.Join(t.TempDir(), "x=y")
+	if err := os.WriteFile(local, []byte("mine\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	conflicts := testConflicts()
+	conflicts.Files[0].Path = "a=b.txt"
+	m := &arbinelMock{conflicts: conflicts}
+	args := []string{"4", "--ours", "--file", "a=b.txt=" + local, "--head-sha", "head1", "--base-sha", "base1"}
+	if _, err := runWith(t, m, prResolveCmd(), args...); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.resolved.Files["a=b.txt"]; got != "mine\n" {
+		t.Errorf("a=b.txt = %q", got)
+	}
+
+	conflicts = testConflicts()
+	conflicts.Files[0].Path, conflicts.Files[1].Path = "a", "a=b"
+	args = []string{"4", "--file", "a=b=" + local, "--head-sha", "head1", "--base-sha", "base1"}
+	if _, err := runWith(t, &arbinelMock{conflicts: conflicts}, prResolveCmd(), args...); err == nil || !strings.Contains(err.Error(), "more than one conflicted file") {
+		t.Errorf("ambiguous: err = %v", err)
+	}
+}

@@ -15,6 +15,10 @@ import (
 
 const defaultMarkerSize = 7
 
+// maxMarkerSize bounds the marker length a server may ask for. Git's own
+// conflict-marker-size attribute is rarely more than a few dozen.
+const maxMarkerSize = 1024
+
 // prConflictResolver resolves the PR number and repository a conflict command
 // acts on.
 func prConflictResolver(arg string) (r forges.PRConflictResolver, owner, repo string, number int, err error) {
@@ -58,14 +62,30 @@ pass to "forge pr resolve --file".`,
 				if err != nil {
 					return err
 				}
+				// The SHAs go with the file, since a later listing may
+				// describe newer branches than the file was written against.
 				if p.Format == output.JSON {
-					return p.PrintJSON(f)
+					return p.PrintJSON(struct {
+						HeadSHA string                 `json:"head_sha"`
+						BaseSHA string                 `json:"base_sha"`
+						File    *forges.PRConflictFile `json:"file"`
+					}{conflicts.HeadSHA, conflicts.BaseSHA, f})
 				}
 				if f.LocalReason != "" {
 					return localOnlyError(*f)
 				}
-				_, err = io.WriteString(os.Stdout, renderConflictFile(*f))
-				return err
+				if len(f.Segments) == 0 {
+					return fmt.Errorf("the server sent no content for %s", output.Sanitize(f.Path))
+				}
+				if f.MarkerSize > maxMarkerSize {
+					return fmt.Errorf("the server asked for %d-character conflict markers in %s, more than %d", f.MarkerSize, output.Sanitize(f.Path), maxMarkerSize)
+				}
+				if _, err := io.WriteString(os.Stdout, renderConflictFile(*f)); err != nil {
+					return err
+				}
+				_, _ = fmt.Fprintf(os.Stderr, "forge: resolve with --head-sha %s --base-sha %s\n",
+					output.Sanitize(conflicts.HeadSHA), output.Sanitize(conflicts.BaseSHA))
+				return nil
 			}
 
 			switch p.Format {
@@ -183,11 +203,6 @@ Files that merged cleanly are not affected.`,
 			if len(flagFiles) > 0 && (flagHeadSHA == "" || flagBaseSHA == "") {
 				return fmt.Errorf("--file requires --head-sha and --base-sha, as printed by forge pr conflicts")
 			}
-			files, err := readResolvedFiles(flagFiles)
-			if err != nil {
-				return err
-			}
-
 			r, owner, repoName, number, err := prConflictResolver(args[0])
 			if err != nil {
 				return err
@@ -201,6 +216,10 @@ Files that merged cleanly are not affected.`,
 			}
 			if flagBaseSHA != "" && !strings.EqualFold(flagBaseSHA, conflicts.BaseSHA) {
 				return fmt.Errorf("the base branch has moved to %s: list the conflicts again", output.Sanitize(conflicts.BaseSHA))
+			}
+			files, err := readResolvedFiles(flagFiles, conflicts)
+			if err != nil {
+				return err
 			}
 			resolved, err := resolveConflictFiles(conflicts, files, side)
 			if err != nil {
@@ -236,10 +255,13 @@ Files that merged cleanly are not affected.`,
 	return cmd
 }
 
-func readResolvedFiles(flags []string) (map[string]string, error) {
+func readResolvedFiles(flags []string, conflicts *forges.PRConflicts) (map[string]string, error) {
 	files := make(map[string]string, len(flags))
 	for _, f := range flags {
-		path, local, ok := strings.Cut(f, "=")
+		path, local, ok, err := splitFileFlag(f, conflicts)
+		if err != nil {
+			return nil, err
+		}
 		if !ok || path == "" || local == "" {
 			return nil, fmt.Errorf("invalid --file %q, expected PATH=LOCAL_FILE", f)
 		}
@@ -253,6 +275,31 @@ func readResolvedFiles(flags []string) (map[string]string, error) {
 		files[path] = string(content)
 	}
 	return files, nil
+}
+
+// splitFileFlag splits a --file value at the "=" that follows a conflicted
+// path, so either side may contain "=" too. Without such a path it splits at
+// the first "=".
+func splitFileFlag(f string, conflicts *forges.PRConflicts) (path, local string, ok bool, err error) {
+	conflicted := make(map[string]bool, len(conflicts.Files))
+	for _, c := range conflicts.Files {
+		conflicted[c.Path] = true
+	}
+	found := false
+	for i := range len(f) {
+		if f[i] != '=' || !conflicted[f[:i]] {
+			continue
+		}
+		if found {
+			return "", "", false, fmt.Errorf("--file %q matches more than one conflicted file", f)
+		}
+		path, local, found = f[:i], f[i+1:], true
+	}
+	if found {
+		return path, local, true, nil
+	}
+	path, local, ok = strings.Cut(f, "=")
+	return path, local, ok, nil
 }
 
 // resolveConflictFiles returns the resolved content of every conflicted file,

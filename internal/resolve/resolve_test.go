@@ -1495,6 +1495,11 @@ func TestNewClientRunsOnlyOwnTokenCommand(t *testing.T) {
 // --forge-type arbinel selects the backend for hosts detection can't tell from
 // Forgejo, and codefloe.com uses it by default.
 func TestArbinelBackendSelected(t *testing.T) {
+	config.ResetCache()
+	t.Cleanup(config.ResetCache)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Chdir(t.TempDir())
+
 	if _, ok := forgeForType("arbinel", "https://git.example.com", "", nil).(forges.IssueMover); !ok {
 		t.Error("type arbinel: forge does not implement IssueMover")
 	}
