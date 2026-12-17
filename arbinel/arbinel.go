@@ -22,6 +22,9 @@ import (
 
 const maxErrorBody = 1 << 16
 
+// maxResponseBody caps a response, which for conflicts holds whole files.
+var maxResponseBody int64 = 32 << 20
+
 type arbinelForge struct {
 	forge.Forge
 	apiURL     string
@@ -30,12 +33,11 @@ type arbinelForge struct {
 }
 
 var (
-	_ forge.APIBaseURLProvider  = (*arbinelForge)(nil)
-	_ forge.IssueMover          = (*arbinelForge)(nil)
-	_ forge.PRConflictResolver  = (*arbinelForge)(nil)
-	_ forge.PagesProvider       = (*arbinelForge)(nil)
-	_ forge.PackageScanProvider = (*arbinelForge)(nil)
-	_ forge.ChangeIDProvider    = (*arbinelForge)(nil)
+	_ forge.APIBaseURLProvider = (*arbinelForge)(nil)
+	_ forge.IssueMover         = (*arbinelForge)(nil)
+	_ forge.PRConflictResolver = (*arbinelForge)(nil)
+	_ forge.PagesProvider      = (*arbinelForge)(nil)
+	_ forge.ChangeIDProvider   = (*arbinelForge)(nil)
 )
 
 // New creates an Arbinel forge backend.
@@ -100,10 +102,12 @@ func (f *arbinelForge) do(ctx context.Context, method string, in, out any, segme
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return responseError(resp)
 	}
-	// Reading everything first catches a transfer that fails after the JSON.
-	data, err := io.ReadAll(resp.Body)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody+1))
 	if err != nil {
 		return err
+	}
+	if int64(len(data)) > maxResponseBody {
+		return fmt.Errorf("response from %s exceeds %d bytes", u.String(), maxResponseBody)
 	}
 	if err := json.Unmarshal(data, out); err != nil {
 		return fmt.Errorf("decoding response from %s: %w", u.String(), err)
@@ -205,15 +209,6 @@ func (f *arbinelForge) GetPagesLog(ctx context.Context, owner, repo string) (str
 		log.WriteString(s.Text)
 	}
 	return log.String(), nil
-}
-
-func (f *arbinelForge) ListPackageScans(ctx context.Context, owner, packageType, name, version string) ([]forge.PackageScan, error) {
-	var out []forge.PackageScan
-	err := f.do(ctx, http.MethodGet, nil, &out, "packages", owner, packageType, name, version, "vulnerabilities")
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
 }
 
 func (f *arbinelForge) GetChangeID(ctx context.Context, owner, repo, ref string) (string, error) {

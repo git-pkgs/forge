@@ -13,7 +13,6 @@ const (
 	GitLab    ForgeType = "gitlab"
 	Gitea     ForgeType = "gitea"
 	Forgejo   ForgeType = "forgejo"
-	Arbinel   ForgeType = "arbinel" // never detected, since Arbinel identifies itself as Forgejo
 	Bitbucket ForgeType = "bitbucket"
 	Gerrit    ForgeType = "gerrit"
 	Tangled   ForgeType = "tangled"

@@ -121,18 +121,6 @@ func TestPages(t *testing.T) {
 	}
 }
 
-func TestListPackageScansEscapesName(t *testing.T) {
-	f := serve(t, "GET", "/api/v1/packages/o/container/team%2Fapp/1.0/vulnerabilities", http.StatusOK,
-		`[{"platform":"linux/amd64","digest":"sha256:1","status":"done","vulnerabilities":[{"id":"CVE-1","severity":"High"}]}]`, nil)
-	scans, err := f.ListPackageScans(context.Background(), "o", "container", "team/app", "1.0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(scans) != 1 || len(scans[0].Vulnerabilities) != 1 || scans[0].Vulnerabilities[0].ID != "CVE-1" {
-		t.Errorf("scans = %+v", scans)
-	}
-}
-
 func TestGetChangeID(t *testing.T) {
 	for response, want := range map[string]string{`{"sha":"a","change_id":"kxyz"}`: "kxyz", `{"sha":"a"}`: ""} {
 		f := serve(t, "GET", "/api/v1/repos/o/r/git/commits/feat%2Fx", http.StatusOK, response, nil)
@@ -199,5 +187,15 @@ func TestRejectsRedirectWithoutLocation(t *testing.T) {
 	f := serve(t, "GET", "/api/v1/repos/o/r/pages/status", http.StatusMultipleChoices, `{"build":"succeeded"}`, nil)
 	if _, err := f.GetPagesStatus(context.Background(), "o", "r"); err == nil {
 		t.Error("expected an error")
+	}
+}
+
+func TestRejectsLargeResponse(t *testing.T) {
+	old := maxResponseBody
+	maxResponseBody = 16
+	t.Cleanup(func() { maxResponseBody = old })
+	f := serve(t, "GET", "/api/v1/repos/o/r/pages/status", http.StatusOK, `{"build":"succeeded","site_id":"x"}`, nil)
+	if _, err := f.GetPagesStatus(context.Background(), "o", "r"); err == nil || !strings.Contains(err.Error(), "exceeds 16 bytes") {
+		t.Errorf("err = %v", err)
 	}
 }

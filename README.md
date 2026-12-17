@@ -172,7 +172,6 @@ forge pr resolve 42 --ours                     # keep the pull request's side of
 forge pr resolve 42 --file main.go=resolved.go --head-sha <sha> --base-sha <sha>
 forge pages status
 forge pages log
-forge package vulnerabilities owner/image 1.0  # scan results of a container image, if the server scans packages
 forge commit change-id main                    # Jujutsu change ID of a commit
 ```
 

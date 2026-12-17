@@ -74,14 +74,14 @@ pass to "forge pr resolve --file".`,
 			case output.Plain:
 				lines := make([]string, len(conflicts.Files))
 				for i, f := range conflicts.Files {
-					lines[i] = fmt.Sprintf("%s\t%s\t%s", output.Sanitize(f.Path), f.Kind, f.LocalReason)
+					lines[i] = fmt.Sprintf("%s\t%s\t%s", output.Sanitize(f.Path), output.Sanitize(f.Kind), output.Sanitize(f.LocalReason))
 				}
 				p.PrintPlain(lines)
 				return nil
 			}
 
-			_, _ = fmt.Fprintf(os.Stdout, "Head:  %s\n", conflicts.HeadSHA)
-			_, _ = fmt.Fprintf(os.Stdout, "Base:  %s\n\n", conflicts.BaseSHA)
+			_, _ = fmt.Fprintf(os.Stdout, "Head:  %s\n", output.Sanitize(conflicts.HeadSHA))
+			_, _ = fmt.Fprintf(os.Stdout, "Base:  %s\n\n", output.Sanitize(conflicts.BaseSHA))
 			rows := make([][]string, len(conflicts.Files))
 			for i, f := range conflicts.Files {
 				resolvable := "yes"
@@ -197,10 +197,10 @@ Files that merged cleanly are not affected.`,
 				return fmt.Errorf("getting conflicts of PR #%d: %w", number, err)
 			}
 			if flagHeadSHA != "" && !strings.EqualFold(flagHeadSHA, conflicts.HeadSHA) {
-				return fmt.Errorf("the head branch has moved to %s: list the conflicts again", conflicts.HeadSHA)
+				return fmt.Errorf("the head branch has moved to %s: list the conflicts again", output.Sanitize(conflicts.HeadSHA))
 			}
 			if flagBaseSHA != "" && !strings.EqualFold(flagBaseSHA, conflicts.BaseSHA) {
-				return fmt.Errorf("the base branch has moved to %s: list the conflicts again", conflicts.BaseSHA)
+				return fmt.Errorf("the base branch has moved to %s: list the conflicts again", output.Sanitize(conflicts.BaseSHA))
 			}
 			resolved, err := resolveConflictFiles(conflicts, files, side)
 			if err != nil {
@@ -221,7 +221,7 @@ Files that merged cleanly are not affected.`,
 			if p.Format == output.JSON {
 				return p.PrintJSON(map[string]string{"sha": sha})
 			}
-			_, _ = fmt.Fprintf(os.Stdout, "Resolved the conflicts of #%d in %s\n", number, sha)
+			_, _ = fmt.Fprintf(os.Stdout, "Resolved the conflicts of #%d in %s\n", number, output.Sanitize(sha))
 			return nil
 		},
 	}
@@ -270,6 +270,10 @@ func resolveConflictFiles(conflicts *forges.PRConflicts, files map[string]string
 			resolved[f.Path] = content
 			continue
 		}
+		// Picking a side of nothing would empty the file.
+		if len(f.Segments) == 0 {
+			return nil, fmt.Errorf("the server sent no content for %s: add --file %s=LOCAL_FILE", output.Sanitize(f.Path), output.Sanitize(f.Path))
+		}
 		if side == sideNone {
 			return nil, fmt.Errorf("%s has no resolution: add --file %s=LOCAL_FILE, --ours or --theirs", output.Sanitize(f.Path), output.Sanitize(f.Path))
 		}
@@ -277,7 +281,7 @@ func resolveConflictFiles(conflicts *forges.PRConflicts, files map[string]string
 	}
 	for path := range files {
 		if _, ok := resolved[path]; !ok {
-			return nil, fmt.Errorf("%s has no conflict", path)
+			return nil, fmt.Errorf("%s has no conflict", output.Sanitize(path))
 		}
 	}
 	if !conflicts.Resolvable {

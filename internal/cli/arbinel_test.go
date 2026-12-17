@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -18,8 +17,6 @@ type arbinelMock struct {
 	mockForge
 	conflicts *forges.PRConflicts
 	resolved  *forges.ResolvePRConflictsOpts
-	scans     []forges.PackageScan
-	scanned   []string
 	changeID  string
 }
 
@@ -42,11 +39,6 @@ func (m *arbinelMock) GetPagesStatus(context.Context, string, string) (*forges.P
 
 func (m *arbinelMock) GetPagesLog(context.Context, string, string) (string, error) {
 	return "built\n", nil
-}
-
-func (m *arbinelMock) ListPackageScans(_ context.Context, owner, packageType, name, version string) ([]forges.PackageScan, error) {
-	m.scanned = []string{owner, packageType, name, version}
-	return m.scans, nil
 }
 
 func (m *arbinelMock) GetChangeID(context.Context, string, string, string) (string, error) {
@@ -177,6 +169,54 @@ func TestPRConflictFileLocalOnly(t *testing.T) {
 	}
 }
 
+// A conflicted file without segments would be emptied by picking a side.
+func TestPRResolveNoSegments(t *testing.T) {
+	local := filepath.Join(t.TempDir(), "resolved")
+	if err := os.WriteFile(local, []byte("mine\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	conflicts := testConflicts()
+	conflicts.Files[1].Segments = nil
+	m := &arbinelMock{conflicts: conflicts}
+	_, err := runWith(t, m, prResolveCmd(), "4", "--theirs")
+	if err == nil || err.Error() != "the server sent no content for b.txt: add --file b.txt=LOCAL_FILE" {
+		t.Errorf("err = %v", err)
+	}
+	if m.resolved != nil {
+		t.Error("a resolution was sent")
+	}
+
+	m = &arbinelMock{conflicts: testConflicts()}
+	m.conflicts.Files[1].Segments = nil
+	if _, err := runWith(t, m, prResolveCmd(), "4", "--theirs", "--file", "b.txt="+local, "--head-sha", "head1", "--base-sha", "base1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.resolved.Files["b.txt"]; got != "mine\n" {
+		t.Errorf("b.txt = %q", got)
+	}
+}
+
+func TestPRConflictsSanitizesServerValues(t *testing.T) {
+	conflicts := testConflicts()
+	conflicts.HeadSHA = "head\x1b]0;x\x07"
+	conflicts.Files[1].Kind = "both\x1b[2Jmodified"
+	conflicts.Files[1].LocalReason = "bin\x1bary"
+	old := flagOutput
+	flagOutput = "plain"
+	t.Cleanup(func() { flagOutput = old })
+	out, err := runWith(t, &arbinelMock{conflicts: conflicts}, prConflictsCmd(), "4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.ContainsRune(out, '\x1b') {
+		t.Errorf("plain output has an escape: %q", out)
+	}
+	_, err = runWith(t, &arbinelMock{conflicts: conflicts}, prResolveCmd(), "4", "--ours", "--head-sha", "head0", "--base-sha", "base1")
+	if err == nil || strings.ContainsRune(err.Error(), '\x1b') {
+		t.Errorf("err = %q", err)
+	}
+}
+
 func TestPRResolveSigningUnavailable(t *testing.T) {
 	conflicts := testConflicts()
 	conflicts.Resolvable = false
@@ -219,52 +259,6 @@ func TestPages(t *testing.T) {
 	}
 }
 
-func TestPackageVulnerabilities(t *testing.T) {
-	m := &arbinelMock{scans: []forges.PackageScan{{
-		Platform: "linux/amd64", Status: "done",
-		Vulnerabilities: []forges.PackageVulnerability{{ID: "CVE-1", Severity: "High", Package: "ssl", Version: "1", FixVersion: "2"}},
-	}}}
-	out, err := runWith(t, m, packageVulnerabilitiesCmd(), "team/app/worker", "1.0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(out, "CVE-1") {
-		t.Errorf("output = %q", out)
-	}
-	if want := []string{"team", "container", "app/worker", "1.0"}; !reflect.DeepEqual(m.scanned, want) {
-		t.Errorf("scanned %v, want %v", m.scanned, want)
-	}
-}
-
-func TestPackageVulnerabilitiesUnfinishedScan(t *testing.T) {
-	m := &arbinelMock{scans: []forges.PackageScan{
-		{Platform: "linux/arm64", Status: "failed", Error: "no\x1b space"},
-		{Platform: "linux/amd64", Status: "done", Vulnerabilities: []forges.PackageVulnerability{{ID: "CVE\x1b-1"}}},
-	}}
-	stderr := os.Stderr
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.Stderr = w
-	out, err := runWith(t, m, packageVulnerabilitiesCmd(), "team/app", "1.0")
-	os.Stderr = stderr
-	_ = w.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	warning, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := "forge: the scan of linux/arm64 is not complete: failed: no space\n"; string(warning) != want {
-		t.Errorf("stderr = %q, want %q", warning, want)
-	}
-	if !strings.Contains(out, "CVE-1") {
-		t.Errorf("output = %q", out)
-	}
-}
-
 func TestCommitChangeID(t *testing.T) {
 	out, err := runWith(t, &arbinelMock{changeID: "kxyz"}, commitChangeIDCmd(), "main")
 	if err != nil || out != "kxyz\n" {
@@ -280,13 +274,12 @@ func TestArbinelCommandsNotSupported(t *testing.T) {
 		cmd  *cobra.Command
 		args []string
 	}{
-		"issue move":              {issueMoveCmd(), []string{"1", "a/b"}},
-		"pr conflicts":            {prConflictsCmd(), []string{"1"}},
-		"pr resolve":              {prResolveCmd(), []string{"1", "--ours"}},
-		"pages status":            {pagesStatusCmd(), nil},
-		"pages log":               {pagesLogCmd(), nil},
-		"package vulnerabilities": {packageVulnerabilitiesCmd(), []string{"a/b", "1"}},
-		"commit change-id":        {commitChangeIDCmd(), []string{"main"}},
+		"issue move":       {issueMoveCmd(), []string{"1", "a/b"}},
+		"pr conflicts":     {prConflictsCmd(), []string{"1"}},
+		"pr resolve":       {prResolveCmd(), []string{"1", "--ours"}},
+		"pages status":     {pagesStatusCmd(), nil},
+		"pages log":        {pagesLogCmd(), nil},
+		"commit change-id": {commitChangeIDCmd(), []string{"main"}},
 	}
 	for name, tt := range tests {
 		_, err := runWith(t, &mockForge{}, tt.cmd, append([]string{}, tt.args...)...)
