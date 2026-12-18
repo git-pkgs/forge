@@ -69,7 +69,7 @@ func ciListCmd() *cobra.Command {
 			if p.Format == output.Plain {
 				lines := make([]string, len(runs))
 				for i, r := range runs {
-					lines[i] = fmt.Sprintf("%d\t%s\t%s", r.ID, r.Title, r.Status)
+					lines[i] = fmt.Sprintf("%d\t%s\t%s", r.ID, output.Sanitize(r.Title), r.Status)
 				}
 				p.PrintPlain(lines)
 				return nil
@@ -88,7 +88,7 @@ func ciListCmd() *cobra.Command {
 				}
 				rows[i] = []string{
 					strconv.FormatInt(r.ID, 10),
-					r.Title,
+					output.Sanitize(r.Title),
 					status,
 					r.Branch,
 					r.Event,
@@ -103,7 +103,7 @@ func ciListCmd() *cobra.Command {
 	cmd.Flags().StringVarP(&flagBranch, "branch", "b", "", "Filter by branch")
 	cmd.Flags().StringVarP(&flagStatus, "status", "s", "", "Filter by status")
 	cmd.Flags().StringVarP(&flagUser, "user", "u", "", "Filter by user")
-	cmd.Flags().StringVar(&flagWorkflow, "workflow", "", "Filter by workflow name or file")
+	cmd.Flags().StringVar(&flagWorkflow, "workflow", "", "Filter by workflow name or file (Forgejo needs the file name, such as ci.yml)")
 	cmd.Flags().IntVarP(&flagLimit, "limit", "L", defaultCIRunLimit, "Maximum number of runs")
 	return cmd
 }
@@ -139,7 +139,7 @@ func ciViewCmd() *cobra.Command {
 				status = string(run.Conclusion)
 			}
 
-			_, _ = fmt.Fprintf(os.Stdout, "#%d %s\n", run.ID, run.Title)
+			_, _ = fmt.Fprintf(os.Stdout, "#%d %s\n", run.ID, output.Sanitize(run.Title))
 			_, _ = fmt.Fprintf(os.Stdout, "Status:  %s\n", status)
 			_, _ = fmt.Fprintf(os.Stdout, "Branch:  %s\n", run.Branch)
 			if run.SHA != "" {
@@ -157,7 +157,7 @@ func ciViewCmd() *cobra.Command {
 					if j.Conclusion != "" {
 						jStatus = string(j.Conclusion)
 					}
-					_, _ = fmt.Fprintf(os.Stdout, "  %d  %s  %s\n", j.ID, j.Name, jStatus)
+					_, _ = fmt.Fprintf(os.Stdout, "  %d  %s  %s\n", j.ID, output.Sanitize(j.Name), jStatus)
 				}
 			}
 

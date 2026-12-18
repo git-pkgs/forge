@@ -64,7 +64,12 @@ func detectFromHeaders(ctx context.Context, client *http.Client, baseURL string)
 }
 
 func detectFromAPI(ctx context.Context, client *http.Client, baseURL string) (ForgeType, error) {
-	// Try Gitea/Forgejo /api/v1/version
+	// Try Forgejo first. It also answers Gitea's /api/v1/version, with a version
+	// such as "17.0.2+gitea-1.22.0" that doesn't name Forgejo.
+	if ok, err := probeForgejoAPI(ctx, client, baseURL); err == nil && ok {
+		return Forgejo, nil
+	}
+
 	if ft, err := probeGiteaAPI(ctx, client, baseURL); err == nil {
 		return ft, nil
 	}
@@ -94,6 +99,33 @@ func detectFromAPI(ctx context.Context, client *http.Client, baseURL string) (Fo
 	}
 
 	return Unknown, fmt.Errorf("could not detect forge type for %s", baseURL)
+}
+
+// probeForgejoAPI reports whether baseURL serves Forgejo's own API, which
+// Gitea doesn't have.
+func probeForgejoAPI(ctx context.Context, client *http.Client, baseURL string) (bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/api/forgejo/v1/version", nil)
+	if err != nil {
+		return false, err
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusOK {
+		return false, fmt.Errorf("status %d", resp.StatusCode)
+	}
+
+	var v struct {
+		Version string `json:"version"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&v); err != nil {
+		return false, err
+	}
+	return v.Version != "", nil
 }
 
 func probeGiteaAPI(ctx context.Context, client *http.Client, baseURL string) (ForgeType, error) {
