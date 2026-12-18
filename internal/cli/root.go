@@ -25,7 +25,7 @@ var (
 var rootCmd = &cobra.Command{
 	Use:          "forge",
 	Short:        "Work with git forges from the command line",
-	Long:         "Supports GitHub, GitLab, Gitea, Forgejo, Bitbucket Cloud, Gerrit, and Tangled through a single interface.",
+	Long:         "Supports GitHub, GitLab, Gitea, Forgejo, Arbinel, Bitbucket Cloud, Gerrit, and Tangled through a single interface.",
 	SilenceUsage: true,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 		cfg, _ := config.Load()
@@ -75,7 +75,7 @@ func Root() *cobra.Command {
 
 func init() {
 	rootCmd.PersistentFlags().StringVarP(&flagRepo, "repo", "R", "", "Select a repository (OWNER/REPO, HOST/OWNER/REPO or rad:<RID>)")
-	rootCmd.PersistentFlags().StringVar(&flagForgeType, "forge-type", "", "Force forge type: github, gitlab, gitea, forgejo, bitbucket, gerrit, tangled, radicle")
+	rootCmd.PersistentFlags().StringVar(&flagForgeType, "forge-type", "", "Force forge type: github, gitlab, gitea, forgejo, arbinel, bitbucket, gerrit, tangled, radicle")
 	rootCmd.PersistentFlags().StringVar(&flagHost, "host", "", "Force forge host (e.g. gitea.com, http://forgejo.local:3000); overrides FORGE_HOST and remote detection")
 	rootCmd.PersistentFlags().StringVarP(&flagOutput, "output", "o", "table", "Output format: table, json, plain")
 	rootCmd.PersistentFlags().StringVar(&flagRemote, "remote", "", "Git remote to use when --repo (-R) is not specified (default from config, otherwise origin)")

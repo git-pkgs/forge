@@ -41,6 +41,8 @@ func init() {
 	prCmd.AddCommand(prReactCmd())
 	prCmd.AddCommand(prCheckoutCmd())
 	prCmd.AddCommand(prChecksCmd())
+	prCmd.AddCommand(prConflictsCmd())
+	prCmd.AddCommand(prResolveCmd())
 }
 
 func prViewCmd() *cobra.Command {

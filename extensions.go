@@ -1,0 +1,106 @@
+package forges
+
+import (
+	"context"
+)
+
+// The interfaces in this file are implemented by forge backends that offer
+// the operation. Like APIBaseURLProvider they are optional: assert a Forge to
+// one of them to find out whether its forge has the feature.
+
+// IssueMover moves issues between repositories.
+type IssueMover interface {
+	MoveIssue(ctx context.Context, owner, repo string, number int, targetOwner, targetRepo string) (*MovedIssue, error)
+}
+
+// MovedIssue is where an issue ended up.
+type MovedIssue struct {
+	Owner   string `json:"owner"`
+	Repo    string `json:"repo"`
+	Number  int    `json:"number"`
+	HTMLURL string `json:"html_url"`
+}
+
+// PRConflictResolver lists the merge conflicts of a pull request and resolves
+// them without a checkout.
+type PRConflictResolver interface {
+	GetPRConflicts(ctx context.Context, owner, repo string, number int) (*PRConflicts, error)
+	// ResolvePRConflicts merges the base branch into the head branch with the
+	// given file contents and returns the SHA of the merge commit.
+	ResolvePRConflicts(ctx context.Context, owner, repo string, number int, opts ResolvePRConflictsOpts) (string, error)
+}
+
+// PRConflicts holds the conflicts of merging a pull request's base branch into
+// its head branch.
+type PRConflicts struct {
+	HeadSHA string `json:"head_sha"`
+	BaseSHA string `json:"base_sha"`
+	// Resolvable is false if any file has a LocalReason or SigningUnavailable
+	// is set.
+	Resolvable bool `json:"resolvable"`
+	// SigningUnavailable reports that the head branch requires signed commits
+	// and the forge won't sign the merge commit.
+	SigningUnavailable bool             `json:"signing_unavailable"`
+	Files              []PRConflictFile `json:"files"`
+}
+
+// PRConflictFile is one conflicted file of a pull request.
+type PRConflictFile struct {
+	Path string `json:"path"`
+	Kind string `json:"kind"` // text, add-add, binary, modify-delete, rename, etc.
+	// LocalReason says why the file has to be resolved in a checkout. It is
+	// empty when the forge can resolve it.
+	LocalReason string   `json:"local_reason,omitempty"`
+	Messages    []string `json:"messages,omitempty"`
+	// MarkerSize is the length of the file's conflict markers.
+	MarkerSize int `json:"marker_size,omitempty"`
+	// Segments hold the file in order.
+	Segments []PRConflictSegment `json:"segments,omitempty"`
+}
+
+// PRConflictSegment holds either lines that merged cleanly or one conflict.
+type PRConflictSegment struct {
+	Context  string          `json:"context,omitempty"`
+	Conflict *PRConflictHunk `json:"conflict,omitempty"`
+}
+
+// PRConflictHunk holds the lines of one conflict on each side.
+type PRConflictHunk struct {
+	Ours   string `json:"ours"`   // head branch
+	Base   string `json:"base"`   // merge base
+	Theirs string `json:"theirs"` // base branch
+}
+
+// ResolvePRConflictsOpts holds options for resolving a pull request's
+// conflicts.
+type ResolvePRConflictsOpts struct {
+	// HeadSHA and BaseSHA are those of the PRConflicts being resolved. The
+	// forge refuses the resolution if either branch has moved since.
+	HeadSHA string
+	BaseSHA string
+	Message string // empty for the forge's default
+	// Files maps the path of every conflicted file to its resolved content.
+	Files map[string]string
+}
+
+// PagesProvider reports on the static site published from a repository.
+type PagesProvider interface {
+	GetPagesStatus(ctx context.Context, owner, repo string) (*PagesStatus, error)
+	// GetPagesLog returns the latest build log as plain text.
+	GetPagesLog(ctx context.Context, owner, repo string) (string, error)
+}
+
+// PagesStatus is the state of a repository's Pages site.
+type PagesStatus struct {
+	Build             string `json:"build"` // succeeded, failed, in_progress, not_built or unknown
+	SiteID            string `json:"site_id"`
+	DeployKeyRequired bool   `json:"deploy_key_required"`
+	DeployKeyPresent  bool   `json:"deploy_key_present"` // only meaningful if DeployKeyRequired is set
+}
+
+// ChangeIDProvider looks up the Jujutsu (jj) change IDs of commits.
+type ChangeIDProvider interface {
+	// GetChangeID returns the change ID of the commit ref points to, or an
+	// empty string if the commit has none.
+	GetChangeID(ctx context.Context, owner, repo, ref string) (string, error)
+}

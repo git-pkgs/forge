@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/git-pkgs/forge"
+	"github.com/git-pkgs/forge/arbinel"
 	"github.com/git-pkgs/forge/factory"
 	"github.com/git-pkgs/forge/gerrit"
 	"github.com/git-pkgs/forge/gitea"
@@ -508,6 +509,8 @@ func forgeForType(forgeType, baseURL, token string, hc *http.Client) forges.Forg
 	switch forgeType {
 	case "gitea", "forgejo":
 		return gitea.New(baseURL, token, hc)
+	case "arbinel":
+		return arbinel.New(baseURL, token, hc)
 	case "gitlab":
 		return glforge.New(baseURL, token, hc)
 	case "github":
@@ -668,6 +671,8 @@ func defaultDomainForType(forgeType string) string {
 		return "gitlab.com"
 	case "gitea", "forgejo":
 		return "codeberg.org"
+	case "arbinel":
+		return "codefloe.com"
 	case "bitbucket":
 		return "bitbucket.org"
 	case "gerrit":

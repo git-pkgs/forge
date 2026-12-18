@@ -1,6 +1,6 @@
 # forge
 
-Go library and CLI for working with git forges. Supports GitHub, GitLab, Gitea/Forgejo, Bitbucket Cloud, Gerrit, Tangled and Radicle (read-only) through a single interface.
+Go library and CLI for working with git forges. Supports GitHub, GitLab, Gitea/Forgejo, Arbinel, Bitbucket Cloud, Gerrit, Tangled and Radicle (read-only) through a single interface.
 
 ## CLI
 
@@ -160,6 +160,25 @@ forge --read-only label create bug   # Error: create label: Post "...": write re
 
 `--read-only=false` overrides `FORGE_READ_ONLY` for a single command.
 
+### Arbinel
+
+[Arbinel](https://codefloe.com/arbinel/arbinel) is the Forgejo soft fork that runs codefloe.com. These commands use endpoints that only Arbinel has:
+
+```
+forge issue move 42 other-owner/other-repo
+forge pr conflicts 42                          # list the conflicted files
+forge pr conflicts 42 main.go                  # print main.go with conflict markers
+forge pr resolve 42 --ours                     # keep the pull request's side of every conflict
+forge pr resolve 42 --file main.go=resolved.go --head-sha <sha> --base-sha <sha>
+forge pages status
+forge pages log
+forge commit change-id main                    # Jujutsu change ID of a commit
+```
+
+`pr resolve` commits a merge of the base branch into the pull request's branch. Every conflicted file needs a resolution, and `--ours` or `--theirs` covers those without a `--file`. `--file` needs the SHAs that `pr conflicts` printed, so a resolution is refused if either branch has moved since.
+
+codefloe.com is set up already. Arbinel can't be told apart from Forgejo by detection, so set `type = arbinel` for any other instance, or pass `--forge-type arbinel`.
+
 ### Attestations
 
 `forge attestation` finds and downloads the artifact attestations, such as SLSA provenance and SBOMs signed as Sigstore bundles, that a repository holds for an artifact on GitHub or GitLab. Pass the artifact's path, which is hashed with SHA-256, or its digest as `sha256:<hex>`:
@@ -202,6 +221,14 @@ Under TinyGo, `gitlab.New` retains its signature and returns a backend whose API
 f, _ := client.ForgeFor("github.com")
 issues, _ := f.Issues().List(ctx, "octocat", "hello-world", forges.ListIssueOpts{State: "open"})
 pr, _ := f.PullRequests().Get(ctx, "octocat", "hello-world", 42)
+```
+
+Operations that only some forges have are optional interfaces, such as `forges.IssueMover` and `forges.PRConflictResolver`. Assert a `Forge` to one to find out whether its forge has the operation:
+
+```go
+if m, ok := f.(forges.IssueMover); ok {
+    moved, err := m.MoveIssue(ctx, "octocat", "hello-world", 42, "octocat", "other-repo")
+}
 ```
 
 Failures map to common errors on every forge, so callers can check the kind of failure without knowing which forge they're using. Apart from `ErrNotFound`, which is returned on its own, the original error stays in the chain for callers that need forge-specific details:

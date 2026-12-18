@@ -32,7 +32,7 @@ type DefaultSection struct {
 }
 
 type DomainSection struct {
-	Type        string // github, gitlab, gitea, forgejo, bitbucket, gerrit, tangled, radicle
+	Type        string // github, gitlab, gitea, forgejo, arbinel, bitbucket, gerrit, tangled, radicle
 	UserType    string // type from user config only; project config never sets it
 	Scheme      string // http or https; only from user config (empty = https)
 	Token       string // resolved token value; only from user config, never .forge
