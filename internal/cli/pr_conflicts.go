@@ -139,22 +139,64 @@ func renderConflictFile(f forges.PRConflictFile) string {
 	if size <= 0 {
 		size = defaultMarkerSize
 	}
+	ours, theirs, base := pickSide(f, sideOurs), pickSide(f, sideTheirs), baseSide(f)
+	var oursPos, theirsPos int
 	var b strings.Builder
+	eol := "\n"
 	side := func(marker, label, lines string) {
-		b.WriteString(strings.Repeat(marker, size) + label + "\n" + lines)
+		b.WriteString(strings.Repeat(marker, size) + label + eol + lines)
 		if lines != "" && !strings.HasSuffix(lines, "\n") {
-			b.WriteString("\n")
+			b.WriteString(eol)
 		}
 	}
 	for _, s := range f.Segments {
 		if s.Conflict == nil {
 			b.WriteString(s.Context)
+			oursPos += len(s.Context)
+			theirsPos += len(s.Context)
 			continue
 		}
+		// Git's rule: the base's first line decides, unless either side
+		// already uses LF at the conflict.
+		eol = "\n"
+		if lineEnding(ours, oursPos) != "\n" && lineEnding(theirs, theirsPos) != "\n" && lineEnding(base, 0) == "\r\n" {
+			eol = "\r\n"
+		}
+		oursPos += len(s.Conflict.Ours)
+		theirsPos += len(s.Conflict.Theirs)
 		side("<", " head", s.Conflict.Ours)
 		side("|", " ancestor", s.Conflict.Base)
 		side("=", "", s.Conflict.Theirs)
 		side(">", " base", "")
+	}
+	return b.String()
+}
+
+// lineEnding returns the ending of the last complete line before pos, or of
+// the first line at the start of the file. It is empty if there is none.
+func lineEnding(text string, pos int) string {
+	i := strings.LastIndexByte(text[:pos], '\n')
+	if pos == 0 {
+		i = strings.IndexByte(text, '\n')
+	}
+	switch {
+	case i < 0:
+		return ""
+	case i > 0 && text[i-1] == '\r':
+		return "\r\n"
+	default:
+		return "\n"
+	}
+}
+
+func baseSide(f forges.PRConflictFile) string {
+	var b strings.Builder
+	for _, s := range f.Segments {
+		if s.Conflict == nil {
+			b.WriteString(s.Context)
+		} else {
+			b.WriteString(s.Conflict.Base)
+		}
 	}
 	return b.String()
 }
