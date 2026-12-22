@@ -96,6 +96,46 @@ func TestPRConflicts(t *testing.T) {
 	}
 }
 
+func TestRenderConflictFileLineEndings(t *testing.T) {
+	hunk := func(ours, base, theirs string) forges.PRConflictSegment {
+		return forges.PRConflictSegment{Conflict: &forges.PRConflictHunk{Ours: ours, Base: base, Theirs: theirs}}
+	}
+	// The expected output is what git merge-file --diff3 writes.
+	tests := []struct {
+		name     string
+		segments []forges.PRConflictSegment
+		want     string
+	}{
+		{
+			"crlf",
+			[]forges.PRConflictSegment{{Context: "a\r\n"}, hunk("o\r\n", "b\r\n", "t\r\n"), {Context: "z\r\n"}},
+			"a\r\n<<<<<<< head\r\no\r\n||||||| ancestor\r\nb\r\n=======\r\nt\r\n>>>>>>> base\r\nz\r\n",
+		},
+		{
+			"crlf on the first line, no final newline",
+			[]forges.PRConflictSegment{hunk("o\r\no2", "b\r\nb2", "t\r\nt2")},
+			"<<<<<<< head\r\no\r\no2\r\n||||||| ancestor\r\nb\r\nb2\r\n=======\r\nt\r\nt2\r\n>>>>>>> base\r\n",
+		},
+		{
+			"one side converted to lf",
+			[]forges.PRConflictSegment{hunk("o\n", "b\r\n", "t\r\n")},
+			"<<<<<<< head\no\n||||||| ancestor\nb\r\n=======\nt\r\n>>>>>>> base\n",
+		},
+		{
+			"lf before the conflict",
+			[]forges.PRConflictSegment{{Context: "a\r\nb\n"}, hunk("o\r\n", "b\r\n", "t\r\n")},
+			"a\r\nb\n<<<<<<< head\no\r\n||||||| ancestor\nb\r\n=======\nt\r\n>>>>>>> base\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := renderConflictFile(forges.PRConflictFile{Segments: tt.segments}); got != tt.want {
+				t.Errorf("got:\n%q\nwant:\n%q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestPRResolve(t *testing.T) {
 	local := filepath.Join(t.TempDir(), "resolved")
 	if err := os.WriteFile(local, []byte("mine\n"), 0o600); err != nil {
