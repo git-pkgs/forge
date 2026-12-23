@@ -6,7 +6,7 @@ toolchain go1.26.12
 
 require (
 	code.gitea.io/sdk/gitea v0.25.1
-	github.com/git-pkgs/purl v0.3.0
+	github.com/git-pkgs/purl v0.3.1
 	github.com/golang/snappy v1.0.0
 	github.com/google/go-github/v82 v82.0.0
 	github.com/spf13/cobra v1.10.2
@@ -22,7 +22,7 @@ require (
 	github.com/cpuguy83/go-md2man/v2 v2.0.6 // indirect
 	github.com/davidmz/go-pageant v1.0.2 // indirect
 	github.com/fatih/color v1.18.0 // indirect
-	github.com/git-pkgs/vers v0.7.2 // indirect
+	github.com/git-pkgs/vers v0.8.0 // indirect
 	github.com/go-fed/httpsig v1.1.0 // indirect
 	github.com/google/go-querystring v1.2.0 // indirect
 	github.com/hashicorp/go-cleanhttp v0.5.2 // indirect
