@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/git-pkgs/forge"
 	"github.com/git-pkgs/forge/internal/git"
@@ -957,4 +958,78 @@ func TestPRViewJSONFlagNotSupported(t *testing.T) {
 			}
 		})
 	}
+}
+
+type stubCommits struct {
+	errs  []error
+	calls int
+}
+
+func (s *stubCommits) ResolveCommit(context.Context, string, string, string) (string, error) {
+	i := s.calls
+	if i >= len(s.errs) {
+		i = len(s.errs) - 1
+	}
+	s.calls++
+	if s.errs[i] != nil {
+		return "", s.errs[i]
+	}
+	return strings.Repeat("a", 40), nil
+}
+
+func TestWaitForPushedBranch(t *testing.T) {
+	delays := pushVisibilityDelays
+	pushVisibilityDelays = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+	defer func() { pushVisibilityDelays = delays }()
+
+	t.Run("visible immediately", func(t *testing.T) {
+		stub := &stubCommits{errs: []error{nil}}
+		if err := waitForPushedBranch(context.Background(), stub, "o", "r", "feature"); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if stub.calls != 1 {
+			t.Errorf("calls = %d, want 1", stub.calls)
+		}
+	})
+
+	t.Run("visible after replica lag", func(t *testing.T) {
+		stub := &stubCommits{errs: []error{forges.ErrNotFound, nil}}
+		if err := waitForPushedBranch(context.Background(), stub, "o", "r", "feature"); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if stub.calls != 2 {
+			t.Errorf("calls = %d, want 2", stub.calls)
+		}
+	})
+
+	t.Run("never visible", func(t *testing.T) {
+		stub := &stubCommits{errs: []error{forges.ErrNotFound}}
+		err := waitForPushedBranch(context.Background(), stub, "o", "r", "feature")
+		if err == nil || !strings.Contains(err.Error(), "feature") {
+			t.Fatalf("expected timeout error naming the branch, got %v", err)
+		}
+		if stub.calls != 4 {
+			t.Errorf("calls = %d, want 4 (initial + 3 re-probes)", stub.calls)
+		}
+	})
+
+	t.Run("ref resolution unsupported skips waiting", func(t *testing.T) {
+		stub := &stubCommits{errs: []error{forges.ErrNotSupported}}
+		if err := waitForPushedBranch(context.Background(), stub, "o", "r", "feature"); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if stub.calls != 1 {
+			t.Errorf("calls = %d, want 1", stub.calls)
+		}
+	})
+
+	t.Run("other errors surface immediately", func(t *testing.T) {
+		stub := &stubCommits{errs: []error{forges.ErrUnauthorized}}
+		if err := waitForPushedBranch(context.Background(), stub, "o", "r", "feature"); !errors.Is(err, forges.ErrUnauthorized) {
+			t.Fatalf("expected ErrUnauthorized, got %v", err)
+		}
+		if stub.calls != 1 {
+			t.Errorf("calls = %d, want 1", stub.calls)
+		}
+	})
 }

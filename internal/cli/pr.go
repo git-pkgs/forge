@@ -2,11 +2,13 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/git-pkgs/forge"
 	"github.com/git-pkgs/forge/internal/git"
@@ -355,6 +357,13 @@ func prCreateCmd() *cobra.Command {
 				if err := git.PushBranch(cmd.Context(), "", resolve.RemoteName(), localBranch); err != nil {
 					return fmt.Errorf("pushing head branch: %w", err)
 				}
+				// Skip forks: the poll probes the target repo, where a
+				// fork-pushed branch never appears.
+				if headOwner == "" {
+					if err := waitForPushedBranch(cmd.Context(), forge.Commits(), owner, repoName, localBranch); err != nil {
+						return err
+					}
+				}
 				localHead = localBranch
 			}
 
@@ -403,6 +412,42 @@ func prCreateCmd() *cobra.Command {
 	_ = cmd.Flags().MarkHidden("labels")
 	cmd.Flags().StringVarP(&flagMilestone, "milestone", "m", "", "Assign to a milestone")
 	return cmd
+}
+
+var pushVisibilityDelays = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}
+
+// waitForPushedBranch waits for a just-pushed branch to become visible to the
+// forge API; backends replicate new refs asynchronously (GitLab), so creating
+// an MR in the same breath fails with "source_branch does not exist".
+func waitForPushedBranch(ctx context.Context, commits forges.CommitService, owner, repo, branch string) error {
+	visible := func() (bool, error) {
+		_, err := commits.ResolveCommit(ctx, owner, repo, branch)
+		switch {
+		case err == nil:
+			return true, nil
+		case errors.Is(err, forges.ErrNotSupported):
+			return true, nil
+		case errors.Is(err, forges.ErrNotFound):
+			return false, nil
+		default:
+			return false, err
+		}
+	}
+
+	if ok, err := visible(); ok || err != nil {
+		return err
+	}
+	for _, delay := range pushVisibilityDelays {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
+		if ok, err := visible(); ok || err != nil {
+			return err
+		}
+	}
+	return fmt.Errorf("pushed branch %q is not visible to the forge API yet", branch)
 }
 
 func defaultBranch(ctx context.Context, forge forges.Forge, owner, repo string) (string, error) {
