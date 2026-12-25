@@ -739,6 +739,31 @@ func TestPRCreatePushCreateDespiteLookupFailure(t *testing.T) {
 	}
 }
 
+func TestPRCreatePushCancellationStopsCreate(t *testing.T) {
+	fillRepo(t, []string{"Feature change"})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	commits := &stubCommits{
+		errs:      []error{forges.ErrNotFound},
+		onResolve: func() { cancel() }, // cancel during the first lookup
+	}
+	prs := &mockPRService{
+		createResult: &forges.PullRequest{Number: 1, HTMLURL: "https://example.com/pulls/1"},
+	}
+	resolve.SetTestForge(&mockForge{prService: prs, commitService: commits}, "owner", "repo", "example.com")
+	t.Cleanup(resolve.ResetTestForge)
+
+	cmd := prCreateCmd()
+	cmd.SetArgs([]string{"--title", "Test PR", "--head", "add-new_feature", "--push"})
+	err := cmd.ExecuteContext(ctx)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("pr create --push error = %v, want context.Canceled", err)
+	}
+	if prs.createCalls != 0 {
+		t.Errorf("Create calls = %d, want 0 after cancellation", prs.createCalls)
+	}
+}
+
 func TestPRMergeInvalidNumber(t *testing.T) {
 	var buf bytes.Buffer
 	rootCmd.SetOut(&buf)

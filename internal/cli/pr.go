@@ -360,6 +360,9 @@ func prCreateCmd() *cobra.Command {
 				// Skip forks: the poll probes the target repo, where a fork-pushed branch never appears.
 				if headOwner == "" {
 					waitForPushedBranch(cmd.Context(), forge.Commits(), owner, repoName, localBranch)
+					if err := cmd.Context().Err(); err != nil {
+						return err
+					}
 				}
 				localHead = localBranch
 			}
