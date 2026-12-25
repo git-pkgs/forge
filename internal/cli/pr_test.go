@@ -664,6 +664,81 @@ func TestPRCreatePushFailurePreventsCreate(t *testing.T) {
 	}
 }
 
+func TestPRCreatePushSameRepoLookupPrecedesCreate(t *testing.T) {
+	fillRepo(t, []string{"Feature change"})
+
+	var events []string
+	commits := &stubCommits{
+		errs:      []error{nil},
+		onResolve: func() { events = append(events, "resolve") },
+	}
+	prs := &mockPRService{
+		createResult: &forges.PullRequest{Number: 1, HTMLURL: "https://example.com/pulls/1"},
+		onCreate:     func() { events = append(events, "create") },
+	}
+	resolve.SetTestForge(&mockForge{prService: prs, commitService: commits}, "owner", "repo", "example.com")
+	t.Cleanup(resolve.ResetTestForge)
+
+	cmd := prCreateCmd()
+	cmd.SetArgs([]string{"--title", "Test PR", "--head", "add-new_feature", "--push"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("pr create --push: %v", err)
+	}
+	if got := strings.Join(events, ","); got != "resolve,create" {
+		t.Errorf("events = %q, want branch lookup before Create", got)
+	}
+	if prs.createCalls != 1 {
+		t.Errorf("Create calls = %d, want 1", prs.createCalls)
+	}
+}
+
+func TestPRCreatePushForkHeadSkipsBranchLookup(t *testing.T) {
+	fillRepo(t, []string{"Feature change"})
+
+	commits := &stubCommits{errs: []error{nil}}
+	prs := &mockPRService{
+		qualifiedHeads: true,
+		createResult:   &forges.PullRequest{Number: 1, HTMLURL: "https://example.com/pulls/1"},
+	}
+	resolve.SetTestForge(&mockForge{prService: prs, commitService: commits}, "owner", "repo", "example.com")
+	t.Cleanup(resolve.ResetTestForge)
+
+	cmd := prCreateCmd()
+	cmd.SetArgs([]string{"--title", "Test PR", "--head", "forkowner:add-new_feature", "--push"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("pr create --push: %v", err)
+	}
+	if commits.calls != 0 {
+		t.Errorf("ResolveCommit calls = %d, want 0 for a fork head", commits.calls)
+	}
+	if prs.createCalls != 1 {
+		t.Errorf("Create calls = %d, want 1", prs.createCalls)
+	}
+}
+
+func TestPRCreatePushCreateDespiteLookupFailure(t *testing.T) {
+	fillRepo(t, []string{"Feature change"})
+
+	commits := &stubCommits{errs: []error{forges.ErrUnauthorized}}
+	prs := &mockPRService{
+		createResult: &forges.PullRequest{Number: 1, HTMLURL: "https://example.com/pulls/1"},
+	}
+	resolve.SetTestForge(&mockForge{prService: prs, commitService: commits}, "owner", "repo", "example.com")
+	t.Cleanup(resolve.ResetTestForge)
+
+	cmd := prCreateCmd()
+	cmd.SetArgs([]string{"--title", "Test PR", "--head", "add-new_feature", "--push"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("pr create --push: %v", err)
+	}
+	if commits.calls != 1 {
+		t.Errorf("ResolveCommit calls = %d, want 1 (no retry on non-not-found error)", commits.calls)
+	}
+	if prs.createCalls != 1 {
+		t.Errorf("Create calls = %d, want 1 despite lookup failure", prs.createCalls)
+	}
+}
+
 func TestPRMergeInvalidNumber(t *testing.T) {
 	var buf bytes.Buffer
 	rootCmd.SetOut(&buf)
@@ -961,11 +1036,15 @@ func TestPRViewJSONFlagNotSupported(t *testing.T) {
 }
 
 type stubCommits struct {
-	errs  []error
-	calls int
+	errs      []error
+	calls     int
+	onResolve func()
 }
 
 func (s *stubCommits) ResolveCommit(context.Context, string, string, string) (string, error) {
+	if s.onResolve != nil {
+		s.onResolve()
+	}
 	i := s.calls
 	if i >= len(s.errs) {
 		i = len(s.errs) - 1
@@ -982,54 +1061,24 @@ func TestWaitForPushedBranch(t *testing.T) {
 	pushVisibilityDelays = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
 	defer func() { pushVisibilityDelays = delays }()
 
-	t.Run("visible immediately", func(t *testing.T) {
-		stub := &stubCommits{errs: []error{nil}}
-		if err := waitForPushedBranch(context.Background(), stub, "o", "r", "feature"); err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if stub.calls != 1 {
-			t.Errorf("calls = %d, want 1", stub.calls)
-		}
-	})
-
-	t.Run("visible after replica lag", func(t *testing.T) {
-		stub := &stubCommits{errs: []error{forges.ErrNotFound, nil}}
-		if err := waitForPushedBranch(context.Background(), stub, "o", "r", "feature"); err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if stub.calls != 2 {
-			t.Errorf("calls = %d, want 2", stub.calls)
-		}
-	})
-
-	t.Run("never visible", func(t *testing.T) {
-		stub := &stubCommits{errs: []error{forges.ErrNotFound}}
-		err := waitForPushedBranch(context.Background(), stub, "o", "r", "feature")
-		if err == nil || !strings.Contains(err.Error(), "feature") {
-			t.Fatalf("expected timeout error naming the branch, got %v", err)
-		}
-		if stub.calls != 4 {
-			t.Errorf("calls = %d, want 4 (initial + 3 re-probes)", stub.calls)
-		}
-	})
-
-	t.Run("ref resolution unsupported skips waiting", func(t *testing.T) {
-		stub := &stubCommits{errs: []error{forges.ErrNotSupported}}
-		if err := waitForPushedBranch(context.Background(), stub, "o", "r", "feature"); err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if stub.calls != 1 {
-			t.Errorf("calls = %d, want 1", stub.calls)
-		}
-	})
-
-	t.Run("other errors surface immediately", func(t *testing.T) {
-		stub := &stubCommits{errs: []error{forges.ErrUnauthorized}}
-		if err := waitForPushedBranch(context.Background(), stub, "o", "r", "feature"); !errors.Is(err, forges.ErrUnauthorized) {
-			t.Fatalf("expected ErrUnauthorized, got %v", err)
-		}
-		if stub.calls != 1 {
-			t.Errorf("calls = %d, want 1", stub.calls)
-		}
-	})
+	tests := []struct {
+		name     string
+		errs     []error
+		wantCall int
+	}{
+		{"visible immediately", []error{nil}, 1},
+		{"visible after replica lag", []error{forges.ErrNotFound, nil}, 2},
+		{"never visible falls through", []error{forges.ErrNotFound}, 4}, // initial probe + 3 re-probes
+		{"ref resolution unsupported skips waiting", []error{forges.ErrNotSupported}, 1},
+		{"other errors stop waiting", []error{forges.ErrUnauthorized}, 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stub := &stubCommits{errs: tt.errs}
+			waitForPushedBranch(context.Background(), stub, "o", "r", "feature")
+			if stub.calls != tt.wantCall {
+				t.Errorf("calls = %d, want %d", stub.calls, tt.wantCall)
+			}
+		})
+	}
 }
