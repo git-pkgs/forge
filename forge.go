@@ -293,6 +293,11 @@ func (c *Client) registerDomain(ctx context.Context, domain, token string, build
 		build = builders.GitLab
 	case Gitea, Forgejo:
 		build = builders.Gitea
+	case Arbinel:
+		build = builders.Arbinel
+		if build == nil {
+			build = builders.Gitea
+		}
 	case Gerrit:
 		build = builders.Gerrit
 	case Tangled:
@@ -326,6 +331,8 @@ type ForgeBuilders struct {
 	Gerrit  func(baseURL, token string, hc *http.Client) Forge
 	Tangled func(baseURL, token string, hc *http.Client) Forge
 	Radicle func(baseURL, token string, hc *http.Client) Forge
+	// Arbinel is optional. Without it, Arbinel hosts use the Gitea builder.
+	Arbinel func(baseURL, token string, hc *http.Client) Forge
 }
 
 func (c *Client) forgeFor(domain string) (Forge, error) {

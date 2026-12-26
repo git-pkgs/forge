@@ -418,6 +418,79 @@ func TestDetectForgeTypeForgejoOwnAPI(t *testing.T) {
 	}
 }
 
+// Arbinel sends Forgejo's version header next to its own.
+func TestDetectForgeTypeArbinelHeaders(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Forgejo-Version", "17.0.2+gitea-1.22.0")
+		w.Header().Set("X-Arbinel-Version", "1.5.0")
+	}))
+	defer srv.Close()
+
+	ft, err := detectFromHeaders(context.Background(), http.DefaultClient, srv.URL)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if ft != Arbinel {
+		t.Errorf("want Arbinel, got %s", ft)
+	}
+}
+
+// A proxy may serve its own page at the root, so only the API has the header.
+func TestDetectForgeTypeArbinelAPI(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, "<html></html>")
+	})
+	mux.HandleFunc("GET /api/forgejo/v1/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Arbinel-Version", "1.5.0")
+		_, _ = fmt.Fprint(w, `{"version":"17.0.2+gitea-1.22.0"}`)
+	})
+
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	ft, err := DetectForgeType(context.Background(), srv.URL)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if ft != Arbinel {
+		t.Errorf("want Arbinel, got %s", ft)
+	}
+}
+
+func TestRegisterDomainArbinel(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Arbinel-Version", "1.5.0")
+	}))
+	defer srv.Close()
+
+	var built string
+	builder := func(name string) func(string, string, *http.Client) Forge {
+		return func(string, string, *http.Client) Forge {
+			built = name
+			return &mockForge{}
+		}
+	}
+	tests := []struct {
+		want     string
+		builders ForgeBuilders
+	}{
+		{"arbinel", ForgeBuilders{Gitea: builder("gitea"), Arbinel: builder("arbinel")}},
+		{"gitea", ForgeBuilders{Gitea: builder("gitea")}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.want, func(t *testing.T) {
+			built = ""
+			if err := NewClient().RegisterDomain(context.Background(), srv.URL, "", tt.builders); err != nil {
+				t.Fatalf("RegisterDomain: %v", err)
+			}
+			if built != tt.want {
+				t.Errorf("want the %s builder, got %q", tt.want, built)
+			}
+		})
+	}
+}
+
 // A server that answers every path with a web page is not Forgejo.
 func TestDetectForgeTypeForgejoCatchAllPage(t *testing.T) {
 	mux := http.NewServeMux()
