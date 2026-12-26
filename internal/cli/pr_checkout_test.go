@@ -24,6 +24,7 @@ type mockPRService struct {
 	createOpts     forges.CreatePROpts
 	createCalls    int
 	qualifiedHeads bool
+	onCreate       func()
 }
 
 func (m *mockPRService) SupportsQualifiedPRHeads() bool { return m.qualifiedHeads }
@@ -38,6 +39,9 @@ func (m *mockPRService) List(_ context.Context, _, _ string, _ forges.ListPROpts
 
 func (m *mockPRService) Create(_ context.Context, _, _ string, opts forges.CreatePROpts) (*forges.PullRequest, error) {
 	m.createCalls++
+	if m.onCreate != nil {
+		m.onCreate()
+	}
 	m.createOpts = opts
 	return m.createResult, m.createErr
 }
@@ -85,6 +89,7 @@ func (m *mockPRService) ListURL(_ string) string {
 // mockForge implements forges.Forge for testing.
 type mockForge struct {
 	prService           *mockPRService
+	commitService       forges.CommitService
 	repoService         forges.RepoService
 	releaseService      forges.ReleaseService
 	webhookService      forges.WebhookService
@@ -112,7 +117,7 @@ func (m *mockForge) Files() forges.FileService                  { return nil }
 func (m *mockForge) Collaborators() forges.CollaboratorService  { return nil }
 func (m *mockForge) CommitStatuses() forges.CommitStatusService { return m.commitStatusService }
 func (m *mockForge) CheckRuns() forges.CheckRunService          { return m.checkRunService }
-func (m *mockForge) Commits() forges.CommitService              { return nil }
+func (m *mockForge) Commits() forges.CommitService              { return m.commitService }
 func (m *mockForge) Attestations() forges.AttestationService    { return m.attestationService }
 func (m *mockForge) GetRateLimit(_ context.Context) (*forges.RateLimit, error) {
 	return nil, forges.ErrNotSupported

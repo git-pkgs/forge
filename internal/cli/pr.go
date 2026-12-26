@@ -2,11 +2,13 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/git-pkgs/forge"
 	"github.com/git-pkgs/forge/internal/git"
@@ -355,6 +357,13 @@ func prCreateCmd() *cobra.Command {
 				if err := git.PushBranch(cmd.Context(), "", resolve.RemoteName(), localBranch); err != nil {
 					return fmt.Errorf("pushing head branch: %w", err)
 				}
+				// Skip forks: the poll probes the target repo, where a fork-pushed branch never appears.
+				if headOwner == "" {
+					waitForPushedBranch(cmd.Context(), forge.Commits(), owner, repoName, localBranch)
+					if err := cmd.Context().Err(); err != nil {
+						return err
+					}
+				}
 				localHead = localBranch
 			}
 
@@ -403,6 +412,27 @@ func prCreateCmd() *cobra.Command {
 	_ = cmd.Flags().MarkHidden("labels")
 	cmd.Flags().StringVarP(&flagMilestone, "milestone", "m", "", "Assign to a milestone")
 	return cmd
+}
+
+var pushVisibilityDelays = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}
+
+// waitForPushedBranch waits for a just-pushed branch to become visible to the
+// forge API; new refs can replicate asynchronously (GitLab). Only not-found is retried.
+func waitForPushedBranch(ctx context.Context, commits forges.CommitService, owner, repo, branch string) {
+	for probe := 0; probe <= len(pushVisibilityDelays); probe++ {
+		if probe > 0 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(pushVisibilityDelays[probe-1]):
+			}
+		}
+		_, err := commits.ResolveCommit(ctx, owner, repo, branch)
+		if errors.Is(err, forges.ErrNotFound) {
+			continue // not visible yet; retry after the next delay
+		}
+		return // visible, or any other error: best-effort, stop waiting
+	}
 }
 
 func defaultBranch(ctx context.Context, forge forges.Forge, owner, repo string) (string, error) {
