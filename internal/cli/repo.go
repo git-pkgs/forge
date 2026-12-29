@@ -1,25 +1,30 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/git-pkgs/forge"
 	"github.com/git-pkgs/forge/internal/config"
+	"github.com/git-pkgs/forge/internal/git"
 	"github.com/git-pkgs/forge/internal/output"
 	"github.com/git-pkgs/forge/internal/resolve"
 	"github.com/spf13/cobra"
 )
 
 const (
-	defaultRepoLimit   = 100
-	maxDescLength      = 60
-	truncatedDescLen   = 57
-	defaultForkLimit   = 30
-	defaultSearchLimit = 30
+	defaultRepoLimit    = 100
+	maxDescLength       = 60
+	truncatedDescLen    = 57
+	defaultForkLimit    = 30
+	defaultSearchLimit  = 30
+	defaultSourceRemote = "origin"
 )
 
 var repoCmd = &cobra.Command{
@@ -52,6 +57,73 @@ func cloneURL(domain, httpsURL, sshURL string) string {
 		return httpsURL
 	}
 	return sshURL
+}
+
+// sourceRepo is an existing local repository that a newly created remote
+// repository gets attached to.
+type sourceRepo struct {
+	dir        string // working tree root
+	remoteName string
+	pushBranch string // empty when nothing should be pushed
+}
+
+// checkSourceRepo validates everything that can be checked locally, so a
+// repository isn't created on the forge only to fail at the git step.
+func checkSourceRepo(ctx context.Context, path, remoteName string, push bool) (*sourceRepo, error) {
+	if remoteName == "" {
+		return nil, fmt.Errorf("--remote-name cannot be empty")
+	}
+
+	dir, err := git.TopLevel(ctx, path)
+	if err != nil {
+		return nil, fmt.Errorf("%s is not a git repository with a working tree; run `git init` there first", path)
+	}
+
+	remotes, err := git.Remotes(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	if slices.Contains(remotes, remoteName) {
+		return nil, fmt.Errorf("remote %q already exists in %s; use --remote-name to specify a different name", remoteName, dir)
+	}
+
+	src := &sourceRepo{dir: dir, remoteName: remoteName}
+	if push {
+		if !git.HasCommits(ctx, dir) {
+			return nil, fmt.Errorf("--push needs something to push, but %s has no commits", dir)
+		}
+		branch, err := git.CurrentBranch(ctx, dir)
+		if err != nil {
+			return nil, err
+		}
+		if branch == "" {
+			return nil, fmt.Errorf("--push needs a checked out branch, but HEAD is detached in %s", dir)
+		}
+		src.pushBranch = branch
+	}
+	return src, nil
+}
+
+// link adds url as a remote of the source repository and pushes the current
+// branch when that was requested. Progress goes to stderr, leaving stdout to
+// the repository URL or JSON.
+func (s *sourceRepo) link(ctx context.Context, url string) error {
+	if url == "" {
+		return fmt.Errorf("the repository was created, but the forge returned no clone URL to add as remote %q", s.remoteName)
+	}
+	if err := git.AddRemote(ctx, s.dir, s.remoteName, url); err != nil {
+		return fmt.Errorf("the repository was created, but adding remote %q failed: %w", s.remoteName, err)
+	}
+	_, _ = fmt.Fprintf(os.Stderr, "Added remote %s %s\n", s.remoteName, url)
+
+	if s.pushBranch == "" {
+		return nil
+	}
+	if err := git.PushBranch(ctx, s.dir, s.remoteName, s.pushBranch); err != nil {
+		return fmt.Errorf("the repository was created and remote %q added, but %w", s.remoteName, err)
+	}
+	_, _ = fmt.Fprintf(os.Stderr, "Pushed %s to %s\n", s.pushBranch, s.remoteName)
+	return nil
 }
 
 func init() {
@@ -236,14 +308,57 @@ func repoCreateCmd() *cobra.Command {
 		flagLicense       string
 		flagDefaultBranch string
 		flagOwner         string
+		flagSource        string
+		flagRemoteName    string
+		flagPush          bool
 	)
 
 	cmd := &cobra.Command{
 		Use:   "create [<name>]",
 		Short: "Create a new repository",
-		Args:  cobra.ExactArgs(1),
+		Long: `Create a new repository on the forge.
+
+With --source, the new repository is added as a remote of an existing local
+git repository instead of being cloned. The name defaults to the directory
+name of that repository, and --push also pushes the current branch.`,
+		Example: `  forge repo create my-project --private
+  forge repo create my-project --clone
+  forge repo create --source . --push
+  forge repo create my-project --source ~/src/thing --remote-name upstream`,
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			name := args[0]
+			ctx := cmd.Context()
+
+			var name string
+			if len(args) > 0 {
+				name = args[0]
+			}
+
+			var source *sourceRepo
+			switch {
+			case flagSource != "":
+				if flagClone {
+					return fmt.Errorf("--source and --clone are mutually exclusive")
+				}
+				// Content the forge generates would become a history the
+				// local repository doesn't share.
+				if flagInit || flagReadme || flagGitignore != "" || flagLicense != "" {
+					return fmt.Errorf("--init, --readme, --gitignore, and --license cannot be used with --source")
+				}
+				var err error
+				if source, err = checkSourceRepo(ctx, flagSource, flagRemoteName, flagPush); err != nil {
+					return err
+				}
+				if name == "" {
+					name = filepath.Base(source.dir)
+				}
+			case flagPush:
+				return fmt.Errorf("--push requires --source")
+			case cmd.Flags().Changed("remote-name"):
+				return fmt.Errorf("--remote-name requires --source")
+			case name == "":
+				return fmt.Errorf("repository name required (or use --source to name it after a local repository)")
+			}
 
 			domain := domainFromFlags()
 			forge, err := resolve.ForgeForDomain(domain)
@@ -292,14 +407,28 @@ func repoCreateCmd() *cobra.Command {
 
 			p := printer()
 			if p.Format == output.JSON {
-				return p.PrintJSON(repo)
+				if err := p.PrintJSON(repo); err != nil {
+					return err
+				}
+			} else {
+				_, _ = fmt.Fprintf(os.Stdout, "%s\n", repo.HTMLURL)
 			}
 
-			_, _ = fmt.Fprintf(os.Stdout, "%s\n", repo.HTMLURL)
+			if source != nil {
+				url := cloneURL(domain, repo.CloneURL, repo.SSHURL)
+				if url == "" && repo.HTMLURL != "" {
+					url = repo.HTMLURL + ".git"
+				}
+				return source.link(ctx, url)
+			}
+
+			if p.Format == output.JSON {
+				return nil
+			}
 
 			if flagClone {
 				if url := cloneURL(domain, repo.CloneURL, repo.SSHURL); url != "" {
-					cloneCmd := exec.CommandContext(cmd.Context(), "git", gitCloneArgs(url, "", nil)...)
+					cloneCmd := exec.CommandContext(ctx, "git", gitCloneArgs(url, "", nil)...)
 					cloneCmd.Stdout = os.Stdout
 					cloneCmd.Stderr = os.Stderr
 					return cloneCmd.Run()
@@ -315,6 +444,9 @@ func repoCreateCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&flagPublic, "public", false, "Make public")
 	cmd.Flags().BoolVar(&flagInternal, "internal", false, "Make internal")
 	cmd.Flags().BoolVarP(&flagClone, "clone", "c", false, "Clone after creation")
+	cmd.Flags().StringVarP(&flagSource, "source", "s", "", "Path to a local git repository to add the new repository to as a remote")
+	cmd.Flags().StringVar(&flagRemoteName, "remote-name", defaultSourceRemote, "Name for the new remote (with --source)")
+	cmd.Flags().BoolVar(&flagPush, "push", false, "Push the current branch to the new remote (with --source)")
 	cmd.Flags().BoolVar(&flagInit, "init", false, "Initialize with default branch")
 	cmd.Flags().BoolVar(&flagReadme, "readme", false, "Add a README")
 	cmd.Flags().StringVarP(&flagGitignore, "gitignore", "g", "", "Gitignore template")

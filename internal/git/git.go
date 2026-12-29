@@ -171,6 +171,30 @@ func Remotes(ctx context.Context, dir string) ([]string, error) {
 	return strings.Fields(out), nil
 }
 
+// TopLevel returns the absolute path of the working tree containing dir.
+func TopLevel(ctx context.Context, dir string) (string, error) {
+	return runGit(ctx, dir, "rev-parse", "--show-toplevel")
+}
+
+// HasCommits reports whether HEAD points at a commit.
+func HasCommits(ctx context.Context, dir string) bool {
+	_, err := runGit(ctx, dir, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+	return err == nil
+}
+
+// AddRemote adds a remote. The -- separator stops git from parsing a
+// server-supplied URL as an option.
+func AddRemote(ctx context.Context, dir, name, url string) error {
+	if name == "" {
+		return fmt.Errorf("empty remote name")
+	}
+	if url == "" {
+		return fmt.Errorf("empty remote URL")
+	}
+	_, err := runGit(ctx, dir, "remote", "add", "--", name, url)
+	return err
+}
+
 // PushBranch pushes a local branch to the same branch name on a remote. It
 // configures upstream tracking only when the remote fetches from and pushes to
 // the same repository, so a fork push URL cannot replace existing tracking for

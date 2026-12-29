@@ -268,6 +268,9 @@ type capturingRepoService struct {
 	searchCalled bool
 	searchOpts   forges.SearchRepoOpts
 	searchRepos  []forges.Repository
+	createCalled bool
+	createOpts   forges.CreateRepoOpts
+	createRepo   *forges.Repository
 }
 
 func (m *capturingRepoService) Get(_ context.Context, _, _ string) (*forges.Repository, error) {
@@ -281,8 +284,10 @@ func (m *capturingRepoService) List(_ context.Context, owner string, opts forges
 	return m.listRepos, nil
 }
 
-func (m *capturingRepoService) Create(_ context.Context, _ forges.CreateRepoOpts) (*forges.Repository, error) {
-	return nil, nil
+func (m *capturingRepoService) Create(_ context.Context, opts forges.CreateRepoOpts) (*forges.Repository, error) {
+	m.createCalled = true
+	m.createOpts = opts
+	return m.createRepo, nil
 }
 
 func (m *capturingRepoService) Edit(_ context.Context, _, _ string, _ forges.EditRepoOpts) (*forges.Repository, error) {
