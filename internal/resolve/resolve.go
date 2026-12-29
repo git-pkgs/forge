@@ -413,6 +413,12 @@ func PushRemoteRepo(ctx context.Context, name string) (domain, owner, repo strin
 		return "", "", "", fmt.Errorf("push remote %q uses a local path", name)
 	}
 
+	return ParseRemoteURL(rawURL)
+}
+
+// ParseRemoteURL returns the forge domain, owner, and repository a git remote
+// URL addresses, with a configured ssh_host mapped to its API domain.
+func ParseRemoteURL(rawURL string) (domain, owner, repo string, err error) {
 	domain, owner, repo, err = forges.ParseRepoURL(rawURL)
 	if err != nil {
 		return "", "", "", err
