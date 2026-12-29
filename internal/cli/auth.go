@@ -53,6 +53,10 @@ func authLoginCmd() *cobra.Command {
 				}
 			}
 
+			// Git setup is only offered when the user is here to answer:
+			// a login driven by flags may be a script, even on a terminal.
+			prompted := false
+
 			switch {
 			case tokenCmd != "":
 				// tokenCmd is already set from --token-cmd flag
@@ -68,6 +72,7 @@ func authLoginCmd() *cobra.Command {
 				if token == "" && tokenCmd == "" {
 					return fmt.Errorf("token cannot be empty")
 				}
+				prompted = true
 			}
 
 			scheme = strings.ToLower(scheme)
@@ -83,6 +88,12 @@ func authLoginCmd() *cobra.Command {
 				_, _ = fmt.Fprintf(os.Stderr, "Stored token command for %s\n", domain)
 			} else {
 				_, _ = fmt.Fprintf(os.Stderr, "Stored credentials for %s\n", domain)
+			}
+
+			if prompted {
+				// Pick up the section that was just written.
+				config.ResetCache()
+				offerGitSetup(cmd.Context(), reader, domain)
 			}
 			return nil
 		},

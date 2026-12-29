@@ -77,6 +77,11 @@ func SetHost(host string) {
 	schemeOverride, hostOverride = splitScheme(host)
 }
 
+// ResetHost clears the override set by SetHost. Only useful in tests.
+func ResetHost() {
+	schemeOverride, hostOverride = "", ""
+}
+
 // splitScheme splits a leading http:// or https:// off s and returns
 // (scheme, host). If s has no scheme, scheme is "".
 func splitScheme(s string) (scheme, host string) {
@@ -571,6 +576,12 @@ func TokenForDomain(domain string) string {
 		return t
 	}
 
+	return configToken(domain)
+}
+
+// configToken resolves the token for a domain from the user config file,
+// running its token command if it has one.
+func configToken(domain string) string {
 	cfg, err := config.Load()
 	if err != nil || cfg == nil {
 		return ""
@@ -585,6 +596,33 @@ func TokenForDomain(domain string) string {
 // TokenForDomainEnv looks up a token from environment variables only.
 // Checks domain-specific variables first, then falls back to FORGE_TOKEN.
 func TokenForDomainEnv(domain string) string {
+	if t := DomainEnvToken(domain); t != "" {
+		return t
+	}
+	// FORGE_TOKEN is a fallback for any domain without a specific token.
+	return os.Getenv("FORGE_TOKEN")
+}
+
+// GitCredentialToken returns the token to hand to git for an HTTP(S) remote
+// on domain, or "" when there is none. It is stricter than TokenForDomain:
+// FORGE_TOKEN applies to every domain there, but git asks a credential helper
+// about whatever host it is talking to, so here FORGE_TOKEN only counts when
+// FORGE_HOST names the same domain.
+func GitCredentialToken(domain string) string {
+	if t := DomainEnvToken(domain); t != "" {
+		return t
+	}
+	if t := os.Getenv("FORGE_TOKEN"); t != "" {
+		if _, h := splitScheme(os.Getenv("FORGE_HOST")); h != "" && strings.EqualFold(h, domain) {
+			return t
+		}
+	}
+	return configToken(domain)
+}
+
+// DomainEnvToken looks up a token from the environment variables that belong
+// to one well-known domain, ignoring the FORGE_TOKEN fallback.
+func DomainEnvToken(domain string) string {
 	switch strings.ToLower(domain) {
 	case "github.com":
 		if t := os.Getenv("GITHUB_TOKEN"); t != "" {
@@ -624,9 +662,7 @@ func TokenForDomainEnv(domain string) string {
 			return t
 		}
 	}
-
-	// FORGE_TOKEN is a fallback for any domain without a specific token.
-	return os.Getenv("FORGE_TOKEN")
+	return ""
 }
 
 // ForgeForDomain returns a Forge instance for the given domain.

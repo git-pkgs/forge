@@ -224,9 +224,30 @@ func getLocalConfig(ctx context.Context, dir, key string) (string, error) {
 	return runGit(ctx, dir, "config", "--local", "--get", key)
 }
 
-func runGit(ctx context.Context, dir string, args ...string) (string, error) {
+// envFunc builds the environment for the git commands forge runs.
+var envFunc func() []string
+
+// SetEnvFunc registers a function that supplies the whole environment for
+// every git command built with Command. The CLI uses it to make forge's
+// tokens available to git; a nil result leaves the environment inherited.
+func SetEnvFunc(f func() []string) {
+	envFunc = f
+}
+
+// Command returns a git command that runs in dir (the current directory when
+// empty) with the environment from SetEnvFunc. Anything that may talk to a
+// remote should be built with it.
+func Command(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
+	if envFunc != nil {
+		cmd.Env = envFunc()
+	}
+	return cmd
+}
+
+func runGit(ctx context.Context, dir string, args ...string) (string, error) {
+	cmd := Command(ctx, dir, args...)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

@@ -3,12 +3,12 @@ package cli
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 
 	"github.com/git-pkgs/forge"
 	"github.com/git-pkgs/forge/internal/config"
+	"github.com/git-pkgs/forge/internal/git"
 	"github.com/git-pkgs/forge/internal/output"
 	"github.com/git-pkgs/forge/internal/resolve"
 	"github.com/spf13/cobra"
@@ -299,7 +299,7 @@ func repoCreateCmd() *cobra.Command {
 
 			if flagClone {
 				if url := cloneURL(domain, repo.CloneURL, repo.SSHURL); url != "" {
-					cloneCmd := exec.CommandContext(cmd.Context(), "git", gitCloneArgs(url, "", nil)...)
+					cloneCmd := git.Command(cmd.Context(), "", gitCloneArgs(url, "", nil)...)
 					cloneCmd.Stdout = os.Stdout
 					cloneCmd.Stderr = os.Stderr
 					return cloneCmd.Run()
@@ -469,7 +469,7 @@ func repoForkCmd() *cobra.Command {
 
 			if flagClone {
 				if url := cloneURL(domain, r.CloneURL, r.SSHURL); url != "" {
-					cloneCmd := exec.CommandContext(cmd.Context(), "git", gitCloneArgs(url, "", nil)...)
+					cloneCmd := git.Command(cmd.Context(), "", gitCloneArgs(url, "", nil)...)
 					cloneCmd.Stdout = os.Stdout
 					cloneCmd.Stderr = os.Stderr
 					return cloneCmd.Run()
@@ -528,7 +528,7 @@ func repoCloneCmd() *cobra.Command {
 				url = r.HTMLURL + ".git"
 			}
 
-			cloneCmd := exec.CommandContext(cmd.Context(), "git", gitCloneArgs(url, dest, gitFlags)...)
+			cloneCmd := git.Command(cmd.Context(), "", gitCloneArgs(url, dest, gitFlags)...)
 			cloneCmd.Stdout = os.Stdout
 			cloneCmd.Stderr = os.Stderr
 			return cloneCmd.Run()
