@@ -331,27 +331,31 @@ func TestPackageVulnerabilitiesUnfinishedScan(t *testing.T) {
 		{Platform: "linux/arm64", Status: "failed", Error: "no\x1b space"},
 		{Platform: "linux/amd64", Status: "done", Vulnerabilities: []forges.PackageVulnerability{{ID: "CVE\x1b-1"}}},
 	}}
-	stderr := os.Stderr
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.Stderr = w
-	out, err := runWith(t, m, packageVulnerabilitiesCmd(), "team/app", "1.0")
-	os.Stderr = stderr
-	_ = w.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	warning, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := "forge: the scan of linux/arm64 is not complete: failed: no space\n"; string(warning) != want {
-		t.Errorf("stderr = %q, want %q", warning, want)
-	}
-	if !strings.Contains(out, "CVE-1") {
-		t.Errorf("output = %q", out)
+	for format, wantOut := range map[string]string{"table": "CVE-1", "json": `"status": "failed"`} {
+		t.Run(format, func(t *testing.T) {
+			oldOutput, stderr := flagOutput, os.Stderr
+			t.Cleanup(func() { flagOutput, os.Stderr = oldOutput, stderr })
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			flagOutput, os.Stderr = format, w
+			out, err := runWith(t, m, packageVulnerabilitiesCmd(), "team/app", "1.0")
+			_ = w.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			warning, err := io.ReadAll(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := "forge: the scan of linux/arm64 is not complete: failed: no space\n"; string(warning) != want {
+				t.Errorf("stderr = %q, want %q", warning, want)
+			}
+			if !strings.Contains(out, wantOut) {
+				t.Errorf("output = %q, want it to contain %q", out, wantOut)
+			}
+		})
 	}
 }
 

@@ -53,11 +53,12 @@ func packageVulnerabilitiesCmd() *cobra.Command {
 				return fmt.Errorf("listing vulnerabilities of %s %s: %w", args[0], args[1], err)
 			}
 
+			warnUnfinishedScans(scans)
+
 			p := printer()
 			if p.Format == output.JSON {
 				return p.PrintJSON(scans)
 			}
-			warnUnfinishedScans(scans)
 
 			rows := vulnerabilityRows(scans)
 			if p.Format == output.Plain {
