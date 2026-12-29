@@ -27,6 +27,7 @@ forge release list
 forge ci list
 forge ci log 67890
 forge branch list
+forge remote status
 forge label list
 forge webhook add --url https://example.com/hook -e push -e pull_request
 forge notification list --unread
@@ -148,6 +149,16 @@ scheme = http
 Committed `.forge` files cannot set the API scheme.
 
 Precedence from highest to lowest: CLI flags, environment variables, `.forge`, `~/.config/forge/config`, built-in defaults.
+
+### Comparing remotes
+
+`forge remote status` compares the current branch with the same branch on
+each remote. AHEAD counts commits only on the current branch and BEHIND
+counts commits only on the remote-tracking branch.
+
+The command reads local tracking refs without fetching. A missing ref
+means the branch hasn't been fetched or doesn't exist on that remote.
+Run `git fetch --all --prune` first if you need an up-to-date comparison.
 
 ### Read-only mode
 

@@ -171,6 +171,19 @@ func Remotes(ctx context.Context, dir string) ([]string, error) {
 	return strings.Fields(out), nil
 }
 
+// AheadBehind counts commits unique to HEAD and to ref, respectively.
+func AheadBehind(ctx context.Context, dir, ref string) (int, int, error) {
+	out, err := runGit(ctx, dir, "rev-list", "--left-right", "--count", "HEAD..."+ref, "--")
+	if err != nil {
+		return 0, 0, err
+	}
+	var ahead, behind int
+	if _, err := fmt.Sscan(out, &ahead, &behind); err != nil {
+		return 0, 0, fmt.Errorf("parse git rev-list counts: %w", err)
+	}
+	return ahead, behind, nil
+}
+
 // PushBranch pushes a local branch to the same branch name on a remote. It
 // configures upstream tracking only when the remote fetches from and pushes to
 // the same repository, so a fork push URL cannot replace existing tracking for
