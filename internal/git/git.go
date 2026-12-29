@@ -220,6 +220,23 @@ func branchConfigKey(branch, name string) string {
 	return fmt.Sprintf("branch.%s.%s", branch, name)
 }
 
+// GlobalConfigValues returns every value set for key in the user's global git
+// config, in order. It returns none when the key is not set.
+func GlobalConfigValues(ctx context.Context, key string) []string {
+	out, err := runGit(ctx, "", "config", "--global", "--get-all", key)
+	if err != nil || out == "" {
+		return nil
+	}
+	return strings.Split(out, "\n")
+}
+
+// AddGlobalConfig adds a value for key to the user's global git config,
+// keeping any values the key already has.
+func AddGlobalConfig(ctx context.Context, key, value string) error {
+	_, err := runGit(ctx, "", "config", "--global", "--add", key, value)
+	return err
+}
+
 func getLocalConfig(ctx context.Context, dir, key string) (string, error) {
 	return runGit(ctx, dir, "config", "--local", "--get", key)
 }
