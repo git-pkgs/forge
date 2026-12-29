@@ -410,7 +410,15 @@ func gitRemoteNames() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return strings.Fields(string(out)), nil
+	// One name per line: git allows other whitespace, such as a non-breaking
+	// space, inside a remote name.
+	var names []string
+	for _, line := range strings.Split(string(out), "\n") {
+		if line = strings.TrimRight(line, "\r"); line != "" {
+			names = append(names, line)
+		}
+	}
+	return names, nil
 }
 
 func gitRemoteURL(name string) (string, error) {

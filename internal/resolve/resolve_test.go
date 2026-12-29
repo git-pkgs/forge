@@ -1479,6 +1479,13 @@ func TestRemoteURLUsesTheOnlyRemoteWhenOriginIsMissing(t *testing.T) {
 			wantURL:  "rad://z3gqcJUoA1n9HaHKufZs5FCSGazv5",
 		},
 		{
+			name:     "a remote name with a non-breaking space is one remote",
+			remotes:  []string{"up\u00a0stream"},
+			urls:     []string{"git@github.com:owner/repo.git"},
+			wantName: "up\u00a0stream",
+			wantURL:  "git@github.com:owner/repo.git",
+		},
+		{
 			name:    "several ordinary remotes need an explicit choice",
 			remotes: []string{"upstream", "mirror"},
 			urls:    []string{"git@github.com:owner/repo.git", "git@github.com:other/repo.git"},
