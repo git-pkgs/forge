@@ -15,6 +15,7 @@ import (
 const (
 	forgeMergeBaseKey = "forge-merge-base"
 	forgePRKey        = "forge-pr"
+	forgePRRepoKey    = "forge-pr-repo"
 )
 
 var prRefRE = regexp.MustCompile(`^refs/pull/(\d+)/head$`)
@@ -87,25 +88,55 @@ func SetBaseBranch(ctx context.Context, dir, branch, base string) error {
 	return err
 }
 
-// SetPRNumber caches the pull request number for a branch in the local git configuration.
-func SetPRNumber(ctx context.Context, dir, branch string, number int) error {
+// SetPRNumber caches the pull request number for a branch in the local git
+// configuration, together with the repository it belongs to. repo identifies
+// that repository as "domain/owner/repo" so a number cached for one forge is
+// not reused for another.
+func SetPRNumber(ctx context.Context, dir, branch string, number int, repo string) error {
 	if branch == "" {
 		return fmt.Errorf("empty branch name")
 	}
 	if number <= 0 {
 		return fmt.Errorf("invalid pull request number %d", number)
 	}
-	_, err := runGit(ctx, dir, "config", "--local", branchConfigKey(branch, forgePRKey), strconv.Itoa(number))
+	if _, err := runGit(ctx, dir, "config", "--local", branchConfigKey(branch, forgePRKey), strconv.Itoa(number)); err != nil {
+		return err
+	}
+	repoKey := branchConfigKey(branch, forgePRRepoKey)
+	if repo == "" {
+		// Drop a stale scope so it cannot be paired with the new number.
+		_, _ = runGit(ctx, dir, "config", "--local", "--unset", repoKey)
+		return nil
+	}
+	_, err := runGit(ctx, dir, "config", "--local", repoKey, repo)
 	return err
 }
 
-// GetPRNumber returns the cached pull request number for a branch.
-func GetPRNumber(ctx context.Context, dir, branch string) (int, error) {
+// CachedPR is a pull request number cached for a branch.
+type CachedPR struct {
+	Number int
+	// Repo is the "domain/owner/repo" the number was cached for. It is empty
+	// for entries written before the repository was recorded, and for a number
+	// read from a gh refs/pull ref.
+	Repo string
+	// Remote is the branch's configured remote. It is set only for a number
+	// read from a gh refs/pull ref, which names no repository itself.
+	Remote string
+}
+
+// GetCachedPR returns the cached pull request number for a branch, along with
+// what it was cached for, so the caller can check it against its target.
+func GetCachedPR(ctx context.Context, dir, branch string) (CachedPR, error) {
 	if branch == "" {
-		return 0, fmt.Errorf("empty branch name")
+		return CachedPR{}, fmt.Errorf("empty branch name")
 	}
 	if out, err := getLocalConfig(ctx, dir, branchConfigKey(branch, forgePRKey)); err == nil {
-		return strconv.Atoi(out)
+		n, err := strconv.Atoi(out)
+		if err != nil {
+			return CachedPR{}, err
+		}
+		repo, _ := getLocalConfig(ctx, dir, branchConfigKey(branch, forgePRRepoKey))
+		return CachedPR{Number: n, Repo: repo}, nil
 	}
 
 	// Fall back to gh CLI's format (refs/pull/<n>/head in branch.<name>.merge).
@@ -113,13 +144,28 @@ func GetPRNumber(ctx context.Context, dir, branch string) (int, error) {
 	// safely rejected.
 	out, err := getLocalConfig(ctx, dir, branchConfigKey(branch, "merge"))
 	if err != nil {
-		return 0, err
+		return CachedPR{}, err
 	}
 	m := prRefRE.FindStringSubmatch(out)
 	if m == nil {
-		return 0, fmt.Errorf("not a PR ref")
+		return CachedPR{}, fmt.Errorf("not a PR ref")
 	}
-	return strconv.Atoi(m[1])
+	n, err := strconv.Atoi(m[1])
+	if err != nil {
+		return CachedPR{}, err
+	}
+	remote, _ := getLocalConfig(ctx, dir, branchConfigKey(branch, "remote"))
+	return CachedPR{Number: n, Remote: remote}, nil
+}
+
+// GetPRNumber returns the cached pull request number for a branch, without
+// checking which repository it was cached for. Prefer GetCachedPR.
+func GetPRNumber(ctx context.Context, dir, branch string) (int, error) {
+	c, err := GetCachedPR(ctx, dir, branch)
+	if err != nil {
+		return 0, err
+	}
+	return c.Number, nil
 }
 
 // CurrentBranch returns the current local branch name.

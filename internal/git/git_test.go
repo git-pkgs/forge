@@ -377,7 +377,7 @@ func TestSetAndGetPRNumber(t *testing.T) {
 	dir := initGitRepo(t)
 	ctx := context.Background()
 
-	if err := SetPRNumber(ctx, dir, "feature", 42); err != nil {
+	if err := SetPRNumber(ctx, dir, "feature", 42, ""); err != nil {
 		t.Fatalf("SetPRNumber: %v", err)
 	}
 
@@ -387,6 +387,50 @@ func TestSetAndGetPRNumber(t *testing.T) {
 	}
 	if got != 42 {
 		t.Fatalf("GetPRNumber = %d, want 42", got)
+	}
+}
+
+func TestSetPRNumberRecordsTheRepository(t *testing.T) {
+	dir := initGitRepo(t)
+	ctx := context.Background()
+
+	if err := SetPRNumber(ctx, dir, "feature", 42, "github.com/owner/repo"); err != nil {
+		t.Fatalf("SetPRNumber: %v", err)
+	}
+	got, err := GetCachedPR(ctx, dir, "feature")
+	if err != nil {
+		t.Fatalf("GetCachedPR: %v", err)
+	}
+	if got.Number != 42 || got.Repo != "github.com/owner/repo" || got.Remote != "" {
+		t.Fatalf("GetCachedPR = %+v, want number 42 for github.com/owner/repo", got)
+	}
+
+	// Caching a number without a repository must not keep the old repository.
+	if err := SetPRNumber(ctx, dir, "feature", 43, ""); err != nil {
+		t.Fatalf("SetPRNumber: %v", err)
+	}
+	got, err = GetCachedPR(ctx, dir, "feature")
+	if err != nil {
+		t.Fatalf("GetCachedPR: %v", err)
+	}
+	if got.Number != 43 || got.Repo != "" {
+		t.Fatalf("GetCachedPR = %+v, want number 43 with no repository", got)
+	}
+}
+
+func TestGetCachedPRGhFormatReportsTheRemote(t *testing.T) {
+	dir := initGitRepo(t)
+	ctx := context.Background()
+
+	mustGit(t, dir, "config", "branch.pr-branch.merge", "refs/pull/123/head")
+	mustGit(t, dir, "config", "branch.pr-branch.remote", "upstream")
+
+	got, err := GetCachedPR(ctx, dir, "pr-branch")
+	if err != nil {
+		t.Fatalf("GetCachedPR: %v", err)
+	}
+	if got.Number != 123 || got.Remote != "upstream" || got.Repo != "" {
+		t.Fatalf("GetCachedPR = %+v, want number 123 from remote upstream", got)
 	}
 }
 

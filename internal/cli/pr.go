@@ -87,7 +87,7 @@ branch matches the current git branch.`,
 					return fmt.Errorf("invalid PR number: %s", args[0])
 				}
 			} else {
-				number, err = findPRForCurrentBranch(cmd.Context(), forge, owner, repoName)
+				number, err = findPRForCurrentBranch(cmd.Context(), forge, domain, owner, repoName)
 				if err != nil {
 					return err
 				}
@@ -865,7 +865,7 @@ The argument can be a PR number or a full URL:
 			// Cache the PR number for the branch only after a successful
 			// checkout, so a failed checkout doesn't leave a stale entry.
 			if !flagDetach {
-				_ = git.SetPRNumber(ctx, "", localBranch, number)
+				_ = git.SetPRNumber(ctx, "", localBranch, number, prRepoKey(domain, owner, repoName))
 				if pr.Base.Ref != "" {
 					_ = git.SetBaseBranch(ctx, "", localBranch, pr.Base.Ref)
 				}
@@ -1024,7 +1024,30 @@ func gitCheckout(ctx context.Context, remote, remoteRef, localBranch string, det
 	return resetCmd.Run()
 }
 
-func findPRForCurrentBranch(ctx context.Context, f forges.Forge, owner, repo string) (int, error) {
+// prRepoKey identifies a repository for the cached PR number, matched without
+// regard to case like the other remote comparisons.
+func prRepoKey(domain, owner, repo string) string {
+	return strings.ToLower(domain + "/" + owner + "/" + repo)
+}
+
+// cachedPRIsFor reports whether a cached PR number was recorded for the given
+// repository. A number cached before the repository was recorded can't be
+// checked, so it is not trusted and the caller looks the PR up again.
+func cachedPRIsFor(ctx context.Context, cached git.CachedPR, domain, owner, repo string) bool {
+	want := prRepoKey(domain, owner, repo)
+	switch {
+	case cached.Repo != "":
+		return strings.EqualFold(cached.Repo, want)
+	case cached.Remote != "":
+		// A gh refs/pull ref names no repository, so use the one the branch's
+		// remote points at.
+		d, o, r, err := resolve.PushRemoteRepo(ctx, cached.Remote)
+		return err == nil && prRepoKey(d, o, r) == want
+	}
+	return false
+}
+
+func findPRForCurrentBranch(ctx context.Context, f forges.Forge, domain, owner, repo string) (int, error) {
 	localBranch, err := git.CurrentBranch(ctx, "")
 	if err != nil {
 		return 0, fmt.Errorf("%w (not in a git repository?)", err)
@@ -1033,9 +1056,12 @@ func findPRForCurrentBranch(ctx context.Context, f forges.Forge, owner, repo str
 		return 0, fmt.Errorf("not on a branch (detached HEAD state)")
 	}
 
-	// Check cache first (set by 'pr checkout')
-	if n, err := git.GetPRNumber(ctx, "", localBranch); err == nil {
-		return n, nil
+	// Check cache first (set by 'pr checkout'), but only reuse a number that
+	// belongs to the repository being asked about. PR numbers repeat across
+	// repositories, so a number cached for another remote would show an
+	// unrelated PR.
+	if cached, err := git.GetCachedPR(ctx, "", localBranch); err == nil && cachedPRIsFor(ctx, cached, domain, owner, repo) {
+		return cached.Number, nil
 	}
 
 	// If that yields nothing, fall back to API query. This API call is really
@@ -1084,7 +1110,7 @@ func findPRForCurrentBranch(ctx context.Context, f forges.Forge, owner, repo str
 		if pr.State == "open" {
 			// Store the PR number into local git config so that the next 'forge
 			// pr view' call is a lot faster.
-			_ = git.SetPRNumber(ctx, "", localBranch, pr.Number)
+			_ = git.SetPRNumber(ctx, "", localBranch, pr.Number, prRepoKey(domain, owner, repo))
 			return pr.Number, nil
 		}
 	}

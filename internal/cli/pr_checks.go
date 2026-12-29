@@ -55,7 +55,7 @@ Exits 0 when every check passed, 1 when any check failed, and 8 when
 no check failed but some are still pending.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			forge, owner, repoName, _, err := resolve.Repo(flagRepo, flagForgeType)
+			forge, owner, repoName, domain, err := resolve.Repo(flagRepo, flagForgeType)
 			if err != nil {
 				return err
 			}
@@ -67,7 +67,7 @@ no check failed but some are still pending.`,
 					return fmt.Errorf("invalid PR number: %s", args[0])
 				}
 			} else {
-				number, err = findPRForCurrentBranch(cmd.Context(), forge, owner, repoName)
+				number, err = findPRForCurrentBranch(cmd.Context(), forge, domain, owner, repoName)
 				if err != nil {
 					return err
 				}
