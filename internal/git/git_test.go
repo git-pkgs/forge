@@ -390,6 +390,42 @@ func TestSetAndGetPRNumber(t *testing.T) {
 	}
 }
 
+func TestDefaultRemoteIsLocalToTheCheckout(t *testing.T) {
+	dir := initGitRepo(t)
+	isolateGlobalGitConfig(t)
+	ctx := context.Background()
+
+	if got := DefaultRemote(ctx, dir); got != "" {
+		t.Fatalf("DefaultRemote = %q before any choice, want empty", got)
+	}
+
+	// A global setting must not count as this checkout's choice.
+	mustGit(t, dir, "config", "--global", "forge.remote", "elsewhere")
+	if got := DefaultRemote(ctx, dir); got != "" {
+		t.Fatalf("DefaultRemote = %q, want the global setting ignored", got)
+	}
+
+	if err := SetDefaultRemote(ctx, dir, "upstream"); err != nil {
+		t.Fatalf("SetDefaultRemote: %v", err)
+	}
+	if got := DefaultRemote(ctx, dir); got != "upstream" {
+		t.Fatalf("DefaultRemote = %q, want upstream", got)
+	}
+
+	if err := UnsetDefaultRemote(ctx, dir); err != nil {
+		t.Fatalf("UnsetDefaultRemote: %v", err)
+	}
+	if got := DefaultRemote(ctx, dir); got != "" {
+		t.Fatalf("DefaultRemote = %q after unset, want empty", got)
+	}
+	if err := UnsetDefaultRemote(ctx, dir); err != nil {
+		t.Fatalf("UnsetDefaultRemote with nothing set: %v", err)
+	}
+	if err := SetDefaultRemote(ctx, dir, ""); err == nil {
+		t.Fatal("expected an error for an empty remote name")
+	}
+}
+
 func TestGetPRNumberGhFormat(t *testing.T) {
 	dir := initGitRepo(t)
 	ctx := context.Background()

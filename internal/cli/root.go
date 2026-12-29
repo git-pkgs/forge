@@ -8,6 +8,7 @@ import (
 
 	"github.com/git-pkgs/forge"
 	"github.com/git-pkgs/forge/internal/config"
+	"github.com/git-pkgs/forge/internal/git"
 	"github.com/git-pkgs/forge/internal/output"
 	"github.com/git-pkgs/forge/internal/resolve"
 	"github.com/spf13/cobra"
@@ -38,6 +39,11 @@ var rootCmd = &cobra.Command{
 		remote := ""
 		if cfg != nil && cfg.Default.Remote != "" {
 			remote = cfg.Default.Remote
+		}
+		// A remote chosen for this checkout with 'forge remote set-default'
+		// beats the configured default but not an explicit --remote.
+		if local := git.DefaultRemote(cmd.Context(), ""); local != "" {
+			remote = local
 		}
 		if cmd.Flags().Changed("remote") && flagRemote != "" {
 			remote = flagRemote
