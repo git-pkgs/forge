@@ -454,7 +454,7 @@ func TestSetPRNumberDropsTheOldScopeBeforeChangingTheNumber(t *testing.T) {
 	if unsetAt < 0 || numberAt < 0 || repoAt < 0 {
 		t.Fatalf("expected an unset, a number write and a repo write, got positions %d, %d, %d in:\n%s", unsetAt, numberAt, repoAt, raw)
 	}
-	if !(unsetAt < numberAt && numberAt < repoAt) {
+	if unsetAt >= numberAt || numberAt >= repoAt {
 		t.Errorf("order = unset %d, number %d, repo %d; want the old scope dropped, then the number, then the new scope", unsetAt, numberAt, repoAt)
 	}
 }
