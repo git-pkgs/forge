@@ -177,7 +177,7 @@ forge commit change-id main                    # Jujutsu change ID of a commit
 
 `pr resolve` commits a merge of the base branch into the pull request's branch. Every conflicted file needs a resolution, and `--ours` or `--theirs` covers those without a `--file`. `--file` needs the SHAs that `pr conflicts` printed, so a resolution is refused if either branch has moved since.
 
-codefloe.com is set up already, and other instances are detected by their `X-Arbinel-Version` header. Set `type = arbinel` or pass `--forge-type arbinel` for an instance that doesn't send it, such as one that hides its version in the footer.
+codefloe.com is set up already, and other instances are detected by the `X-Arbinel-Version` header that Arbinel sends since 1.6.0. Older versions, and instances that hide their version in the footer, need `type = arbinel` or `--forge-type arbinel`.
 
 ### Attestations
 

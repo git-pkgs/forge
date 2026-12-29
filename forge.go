@@ -281,7 +281,7 @@ func (c *Client) registerDomain(ctx context.Context, domain, token string, build
 	if err != nil {
 		return err
 	}
-	ft, err := DetectForgeType(ctx, baseURL, c.httpClient)
+	ft, err := detectForgeType(ctx, c.httpClient, baseURL)
 	if err != nil {
 		return fmt.Errorf("detecting forge type for %s: %w", domain, err)
 	}

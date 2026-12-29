@@ -17,10 +17,23 @@ const arbinelVersionHeader = "X-Arbinel-Version"
 // It checks HTTP response headers first, then falls back to API endpoints.
 // The domain may include an http:// or https:// prefix; without one, https is
 // assumed. If hc is nil, http.DefaultClient is used.
+// Arbinel, a Forgejo fork, is reported as Forgejo.
 func DetectForgeType(ctx context.Context, domain string, hc ...*http.Client) (ForgeType, error) {
-	client := http.DefaultClient
-	if len(hc) > 0 && hc[0] != nil {
+	var client *http.Client
+	if len(hc) > 0 {
 		client = hc[0]
+	}
+	ft, err := detectForgeType(ctx, client, domain)
+	if ft == Arbinel {
+		ft = Forgejo
+	}
+	return ft, err
+}
+
+// detectForgeType is DetectForgeType, but tells Arbinel apart from Forgejo.
+func detectForgeType(ctx context.Context, client *http.Client, domain string) (ForgeType, error) {
+	if client == nil {
+		client = http.DefaultClient
 	}
 	baseURL, _, err := normalizeBaseURL(domain)
 	if err != nil {

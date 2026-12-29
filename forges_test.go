@@ -422,11 +422,11 @@ func TestDetectForgeTypeForgejoOwnAPI(t *testing.T) {
 func TestDetectForgeTypeArbinelHeaders(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("X-Forgejo-Version", "17.0.2+gitea-1.22.0")
-		w.Header().Set("X-Arbinel-Version", "1.5.0")
+		w.Header().Set("X-Arbinel-Version", "1.6.0")
 	}))
 	defer srv.Close()
 
-	ft, err := detectFromHeaders(context.Background(), http.DefaultClient, srv.URL)
+	ft, err := detectForgeType(context.Background(), http.DefaultClient, srv.URL)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -442,14 +442,14 @@ func TestDetectForgeTypeArbinelAPI(t *testing.T) {
 		_, _ = fmt.Fprint(w, "<html></html>")
 	})
 	mux.HandleFunc("GET /api/forgejo/v1/version", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("X-Arbinel-Version", "1.5.0")
+		w.Header().Set("X-Arbinel-Version", "1.6.0")
 		_, _ = fmt.Fprint(w, `{"version":"17.0.2+gitea-1.22.0"}`)
 	})
 
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 
-	ft, err := DetectForgeType(context.Background(), srv.URL)
+	ft, err := detectForgeType(context.Background(), http.DefaultClient, srv.URL)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -458,9 +458,26 @@ func TestDetectForgeTypeArbinelAPI(t *testing.T) {
 	}
 }
 
+// Callers outside this module match on Forgejo for Arbinel hosts.
+func TestDetectForgeTypeReportsArbinelAsForgejo(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Forgejo-Version", "17.0.5+gitea-1.22.0")
+		w.Header().Set("X-Arbinel-Version", "1.6.0")
+	}))
+	defer srv.Close()
+
+	ft, err := DetectForgeType(context.Background(), srv.URL)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if ft != Forgejo {
+		t.Errorf("want Forgejo, got %s", ft)
+	}
+}
+
 func TestRegisterDomainArbinel(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("X-Arbinel-Version", "1.5.0")
+		w.Header().Set("X-Arbinel-Version", "1.6.0")
 	}))
 	defer srv.Close()
 
