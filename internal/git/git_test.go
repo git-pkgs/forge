@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/git-pkgs/forge"
@@ -415,6 +416,46 @@ func TestSetPRNumberRecordsTheRepository(t *testing.T) {
 	}
 	if got.Number != 43 || got.Repo != "" {
 		t.Fatalf("GetCachedPR = %+v, want number 43 with no repository", got)
+	}
+}
+
+// A failure between the two writes must never leave the new number paired with
+// the previous repository: the old scope is dropped before the number changes,
+// so a half-finished update reads as an unscoped entry, which is not trusted.
+func TestSetPRNumberDropsTheOldScopeBeforeChangingTheNumber(t *testing.T) {
+	dir := initGitRepo(t)
+	ctx := context.Background()
+
+	if err := SetPRNumber(ctx, dir, "feature", 42, "github.com/owner/repo"); err != nil {
+		t.Fatalf("SetPRNumber: %v", err)
+	}
+
+	trace := filepath.Join(t.TempDir(), "trace")
+	t.Setenv("GIT_TRACE", trace)
+	if err := SetPRNumber(ctx, dir, "feature", 43, "github.com/other/repo"); err != nil {
+		t.Fatalf("SetPRNumber: %v", err)
+	}
+	raw, err := os.ReadFile(trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	unsetAt, numberAt, repoAt := -1, -1, -1
+	for i, line := range strings.Split(string(raw), "\n") {
+		switch {
+		case strings.Contains(line, "--unset") && strings.Contains(line, "forge-pr-repo"):
+			unsetAt = i
+		case strings.Contains(line, "branch.feature.forge-pr 43"):
+			numberAt = i
+		case strings.Contains(line, "forge-pr-repo github.com/other/repo"):
+			repoAt = i
+		}
+	}
+	if unsetAt < 0 || numberAt < 0 || repoAt < 0 {
+		t.Fatalf("expected an unset, a number write and a repo write, got positions %d, %d, %d in:\n%s", unsetAt, numberAt, repoAt, raw)
+	}
+	if !(unsetAt < numberAt && numberAt < repoAt) {
+		t.Errorf("order = unset %d, number %d, repo %d; want the old scope dropped, then the number, then the new scope", unsetAt, numberAt, repoAt)
 	}
 }
 

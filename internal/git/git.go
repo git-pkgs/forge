@@ -99,13 +99,20 @@ func SetPRNumber(ctx context.Context, dir, branch string, number int, repo strin
 	if number <= 0 {
 		return fmt.Errorf("invalid pull request number %d", number)
 	}
+	// The number and its repository are two config keys, so a failure between
+	// the writes must not leave the new number next to the old repository.
+	// Drop the old scope first: a half-finished update then reads as an entry
+	// with no repository, which callers do not trust.
+	repoKey := branchConfigKey(branch, forgePRRepoKey)
+	if _, err := getLocalConfig(ctx, dir, repoKey); err == nil {
+		if _, err := runGit(ctx, dir, "config", "--local", "--unset", repoKey); err != nil {
+			return err
+		}
+	}
 	if _, err := runGit(ctx, dir, "config", "--local", branchConfigKey(branch, forgePRKey), strconv.Itoa(number)); err != nil {
 		return err
 	}
-	repoKey := branchConfigKey(branch, forgePRRepoKey)
 	if repo == "" {
-		// Drop a stale scope so it cannot be paired with the new number.
-		_, _ = runGit(ctx, dir, "config", "--local", "--unset", repoKey)
 		return nil
 	}
 	_, err := runGit(ctx, dir, "config", "--local", repoKey, repo)
