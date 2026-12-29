@@ -566,3 +566,220 @@ func TestRepoForkAddRemoteReportsTheForkWhenItCannotBeAdded(t *testing.T) {
 		t.Errorf("remotes = %q, want only origin", got)
 	}
 }
+
+type createRepoService struct {
+	forges.RepoService
+	createCalls int
+	createOpts  forges.CreateRepoOpts
+	result      *forges.Repository
+}
+
+func (m *createRepoService) Create(_ context.Context, opts forges.CreateRepoOpts) (*forges.Repository, error) {
+	m.createCalls++
+	m.createOpts = opts
+	return m.result, nil
+}
+
+// newCreateTest makes a checkout on branch main with one commit, an origin
+// that main tracks, and a bare repository standing in for the new one.
+func newCreateTest(t *testing.T) (svc *createRepoService, checkout, originDir, newDir string) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
+	t.Setenv("GIT_TERMINAL_PROMPT", "0")
+
+	root := t.TempDir()
+	// Never let git find a repository above the test directories: the
+	// system temp dir can sit inside one, and these tests add remotes.
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(root))
+	originDir = filepath.Join(root, "origin.git")
+	newDir = filepath.Join(root, "new.git")
+	checkout = filepath.Join(root, "checkout")
+	mustGit(t, "", "init", "--bare", "-q", originDir)
+	mustGit(t, "", "init", "--bare", "-q", newDir)
+	if err := os.MkdirAll(checkout, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, checkout, "init", "-q", "-b", "main")
+	mustGit(t, checkout, "config", "user.email", "test@test.com")
+	mustGit(t, checkout, "config", "user.name", "Test")
+	if err := os.WriteFile(filepath.Join(checkout, "README"), []byte("hi\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, checkout, "add", "README")
+	mustGit(t, checkout, "commit", "-q", "-m", "initial")
+	mustGit(t, checkout, "remote", "add", "origin", originDir)
+	mustGit(t, checkout, "push", "-q", "origin", "main")
+	mustGit(t, checkout, "branch", "--set-upstream-to=origin/main")
+	t.Chdir(checkout)
+
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("FORGE_HOST", "")
+	config.ResetCache()
+	t.Cleanup(config.ResetCache)
+
+	svc = &createRepoService{result: &forges.Repository{
+		HTMLURL:  "https://codeberg.org/me/example",
+		CloneURL: newDir,
+	}}
+	resolve.SetTestForge(&mockForge{repoService: svc}, "", "", "")
+	t.Cleanup(resolve.ResetTestForge)
+	flagOutput = "plain"
+	t.Cleanup(func() { flagOutput = "table" })
+	return svc, checkout, originDir, newDir
+}
+
+func runCreateCmd(t *testing.T, args ...string) error {
+	t.Helper()
+	resetCmd(rootCmd)
+	t.Cleanup(func() {
+		resetCmd(rootCmd)
+		rootCmd.SetArgs(nil)
+		rootCmd.SetOut(nil)
+		rootCmd.SetErr(nil)
+	})
+	rootCmd.SetOut(io.Discard)
+	rootCmd.SetErr(io.Discard)
+	rootCmd.SetArgs(append([]string{"repo", "create", "example"}, args...))
+	_, err := captureStdout(t, rootCmd.Execute)
+	return err
+}
+
+func refExists(dir, ref string) bool {
+	return exec.Command("git", "--git-dir", dir, "rev-parse", "--verify", "-q", ref).Run() == nil
+}
+
+func TestRepoCreateAddRemote(t *testing.T) {
+	svc, checkout, _, newDir := newCreateTest(t)
+
+	if err := runCreateCmd(t, "--add-remote", "codeberg"); err != nil {
+		t.Fatalf("repo create --add-remote: %v", err)
+	}
+	if svc.createCalls != 1 || svc.createOpts.Name != "example" {
+		t.Errorf("Create calls = %d with name %q, want 1 call for example", svc.createCalls, svc.createOpts.Name)
+	}
+	if got := gitOutput(t, checkout, "remote", "get-url", "codeberg"); got != newDir {
+		t.Errorf("codeberg remote = %q, want %q", got, newDir)
+	}
+	if refExists(newDir, "refs/heads/main") {
+		t.Error("the branch was pushed without --push")
+	}
+}
+
+func TestRepoCreateAddRemoteAndPush(t *testing.T) {
+	_, checkout, originDir, newDir := newCreateTest(t)
+	originBefore := gitOutput(t, "", "--git-dir", originDir, "rev-parse", "refs/heads/main")
+
+	if err := runCreateCmd(t, "--add-remote", "codeberg", "--push"); err != nil {
+		t.Fatalf("repo create --add-remote --push: %v", err)
+	}
+	local := gitOutput(t, checkout, "rev-parse", "refs/heads/main")
+	if got := gitOutput(t, "", "--git-dir", newDir, "rev-parse", "refs/heads/main"); got != local {
+		t.Errorf("new repository main = %q, want %q", got, local)
+	}
+
+	// origin and what main tracks stay as they were.
+	if got := gitOutput(t, "", "--git-dir", originDir, "rev-parse", "refs/heads/main"); got != originBefore {
+		t.Errorf("origin main = %q, want it untouched (%q)", got, originBefore)
+	}
+	if got := gitOutput(t, checkout, "config", "branch.main.remote"); got != "origin" {
+		t.Errorf("branch.main.remote = %q, want origin kept", got)
+	}
+	if got := gitOutput(t, checkout, "remote", "get-url", "origin"); got != originDir {
+		t.Errorf("origin = %q, want it left alone", got)
+	}
+}
+
+func TestRepoCreateAddRemoteChecksBeforeCreating(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		setup func(t *testing.T, checkout string)
+		args  []string
+		want  string
+	}{
+		{name: "existing remote", args: []string{"--add-remote", "origin"}, want: `remote "origin" already exists`},
+		{name: "empty name", args: []string{"--add-remote", ""}, want: "must not be empty"},
+		{name: "option-like name", args: []string{"--add-remote", "-f"}, want: "must not start with"},
+		{name: "push without add-remote", args: []string{"--push"}, want: "--push needs --add-remote"},
+		{name: "clone with add-remote", args: []string{"--add-remote", "codeberg", "--clone"}, want: "none of the others can be"},
+		{name: "push with init", args: []string{"--add-remote", "codeberg", "--push", "--init"}, want: "--push can't be combined with --init"},
+		{name: "push with readme", args: []string{"--add-remote", "codeberg", "--push", "--readme"}, want: "--push can't be combined with --readme"},
+		{name: "push with license", args: []string{"--add-remote", "codeberg", "--push", "--license", "MIT"}, want: "--push can't be combined with --license"},
+		{name: "push with gitignore", args: []string{"--add-remote", "codeberg", "--push", "--gitignore", "Go"}, want: "--push can't be combined with --gitignore"},
+		{
+			name: "push on a detached head",
+			setup: func(t *testing.T, checkout string) {
+				mustGit(t, checkout, "checkout", "-q", "--detach")
+			},
+			args: []string{"--add-remote", "codeberg", "--push"},
+			want: "not on a branch",
+		},
+		{
+			name: "push with no commits",
+			setup: func(t *testing.T, checkout string) {
+				mustGit(t, checkout, "checkout", "-q", "--orphan", "empty")
+			},
+			args: []string{"--add-remote", "codeberg", "--push"},
+			want: "no commits",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			svc, checkout, _, _ := newCreateTest(t)
+			if tt.setup != nil {
+				tt.setup(t, checkout)
+			}
+			err := runCreateCmd(t, tt.args...)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error = %v, want it to contain %q", err, tt.want)
+			}
+			if svc.createCalls != 0 {
+				t.Errorf("Create calls = %d, want 0: nothing may be created", svc.createCalls)
+			}
+		})
+	}
+}
+
+func TestRepoCreateAddRemoteOutsideARepository(t *testing.T) {
+	svc, _, _, _ := newCreateTest(t)
+	t.Chdir(t.TempDir())
+
+	err := runCreateCmd(t, "--add-remote", "codeberg")
+	if err == nil || !strings.Contains(err.Error(), "git repository") {
+		t.Fatalf("error = %v, want it to say a git repository is needed", err)
+	}
+	if svc.createCalls != 0 {
+		t.Errorf("Create calls = %d, want 0", svc.createCalls)
+	}
+}
+
+func TestRepoCreateAddRemoteWithJSONOutput(t *testing.T) {
+	_, checkout, _, newDir := newCreateTest(t)
+	if err := runCreateCmd(t, "--output", "json", "--add-remote", "codeberg", "--push"); err != nil {
+		t.Fatalf("repo create --output json: %v", err)
+	}
+	if got := gitOutput(t, checkout, "remote", "get-url", "codeberg"); got != newDir {
+		t.Errorf("codeberg remote = %q, want it added with JSON output too", got)
+	}
+	if !refExists(newDir, "refs/heads/main") {
+		t.Error("the branch was not pushed with JSON output")
+	}
+}
+
+func TestRepoCreateReportsTheRepositoryWhenThePushFails(t *testing.T) {
+	svc, checkout, _, _ := newCreateTest(t)
+	svc.result = &forges.Repository{
+		HTMLURL:  "https://codeberg.org/me/example",
+		CloneURL: filepath.Join(t.TempDir(), "missing.git"),
+	}
+
+	err := runCreateCmd(t, "--add-remote", "codeberg", "--push")
+	if err == nil || !strings.Contains(err.Error(), "https://codeberg.org/me/example") {
+		t.Fatalf("error = %v, want it to give the new repository's URL", err)
+	}
+	if got := gitOutput(t, checkout, "remote"); !strings.Contains(got, "codeberg") {
+		t.Errorf("remotes = %q, want the remote kept so the push can be retried", got)
+	}
+}

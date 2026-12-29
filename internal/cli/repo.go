@@ -239,6 +239,8 @@ func repoCreateCmd() *cobra.Command {
 		flagLicense       string
 		flagDefaultBranch string
 		flagOwner         string
+		flagAddRemote     string
+		flagPush          bool
 	)
 
 	cmd := &cobra.Command{
@@ -247,6 +249,40 @@ func repoCreateCmd() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
+
+			// Check everything that can be checked before the repository is
+			// created, so a bad request can't leave an orphaned repository.
+			addRemote := cmd.Flags().Changed("add-remote")
+			pushBranch := ""
+			if flagPush && !addRemote {
+				return fmt.Errorf("--push needs --add-remote")
+			}
+			if addRemote {
+				if err := checkNewRemoteName(cmd.Context(), flagAddRemote); err != nil {
+					return err
+				}
+			}
+			if flagPush {
+				for _, c := range []struct {
+					flag string
+					set  bool
+				}{{"init", flagInit}, {"readme", flagReadme}, {"gitignore", flagGitignore != ""}, {"license", flagLicense != ""}} {
+					if c.set {
+						return fmt.Errorf("--push can't be combined with --%s: the new repository would start with commits this checkout doesn't have", c.flag)
+					}
+				}
+				branch, err := git.CurrentBranch(cmd.Context(), "")
+				if err != nil {
+					return err
+				}
+				if branch == "" {
+					return fmt.Errorf("--push needs a branch to push, but this checkout is not on a branch")
+				}
+				if !git.HasCommits(cmd.Context(), "") {
+					return fmt.Errorf("--push needs a commit to push, but branch %q has no commits", branch)
+				}
+				pushBranch = branch
+			}
 
 			domain := domainFromFlags()
 			forge, err := resolve.ForgeForDomain(domain)
@@ -293,6 +329,22 @@ func repoCreateCmd() *cobra.Command {
 				return err
 			}
 
+			if addRemote {
+				url := cloneURL(domain, repo.CloneURL, repo.SSHURL)
+				if url == "" {
+					return fmt.Errorf("repository created at %s, but it has no clone URL to add as remote %q", repo.HTMLURL, flagAddRemote)
+				}
+				if err := git.AddRemote(cmd.Context(), "", flagAddRemote, url); err != nil {
+					return fmt.Errorf("repository created at %s, but adding remote %q failed: %w", repo.HTMLURL, flagAddRemote, err)
+				}
+				_, _ = fmt.Fprintf(os.Stderr, "Added remote %s (%s)\n", flagAddRemote, url)
+				if pushBranch != "" {
+					if err := git.PushBranchOnly(cmd.Context(), "", flagAddRemote, pushBranch); err != nil {
+						return fmt.Errorf("repository created at %s and remote %q added, but the push failed: %w", repo.HTMLURL, flagAddRemote, err)
+					}
+				}
+			}
+
 			p := printer()
 			if p.Format == output.JSON {
 				return p.PrintJSON(repo)
@@ -313,6 +365,8 @@ func repoCreateCmd() *cobra.Command {
 		},
 	}
 
+	cmd.Flags().StringVar(&flagAddRemote, "add-remote", "", "Add the new repository as a Git remote with this name in the current checkout")
+	cmd.Flags().BoolVar(&flagPush, "push", false, "Push the current branch to the new remote (needs --add-remote)")
 	cmd.Flags().StringVarP(&flagDescription, "description", "d", "", "Repository description")
 	cmd.Flags().BoolVar(&flagPrivate, "private", false, "Make private")
 	cmd.Flags().BoolVar(&flagPublic, "public", false, "Make public")
@@ -324,6 +378,7 @@ func repoCreateCmd() *cobra.Command {
 	cmd.Flags().StringVar(&flagLicense, "license", "", "License template")
 	cmd.Flags().StringVar(&flagDefaultBranch, "default-branch", "", "Default branch name")
 	cmd.Flags().StringVar(&flagOwner, "owner", "", "Owner or group")
+	cmd.MarkFlagsMutuallyExclusive("clone", "add-remote")
 	return cmd
 }
 
