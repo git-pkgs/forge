@@ -343,7 +343,9 @@ func resolveRemote() (domain, owner, repo string, err error) {
 const radicleRemoteName = "rad"
 
 // remoteURL returns the selected remote's name and URL. When no remote was
-// chosen and origin is missing, it falls back to a rad:// "rad" remote.
+// chosen and origin is missing, it falls back to a rad:// "rad" remote, then
+// to the only remote the repository has. With several other remotes it asks
+// for an explicit choice instead of guessing.
 func remoteURL() (name, rawURL string, err error) {
 	rawURL, err = gitRemoteURL(remoteName)
 	if err == nil {
@@ -352,6 +354,17 @@ func remoteURL() (name, rawURL string, err error) {
 	if !remoteChosen && remoteName == defaultRemote {
 		if radURL, radErr := gitRemoteURL(radicleRemoteName); radErr == nil && strings.HasPrefix(radURL, radicle.RemoteScheme) {
 			return radicleRemoteName, radURL, nil
+		}
+		names, listErr := gitRemoteNames()
+		switch {
+		case listErr != nil, len(names) == 0:
+			// Not a git repo or no remotes: report the origin error below.
+		case len(names) == 1:
+			if soleURL, soleErr := gitRemoteURL(names[0]); soleErr == nil {
+				return names[0], soleURL, nil
+			}
+		default:
+			return "", "", fmt.Errorf("no remote named %q and several remotes are configured (%s); pick one with --remote", remoteName, strings.Join(names, ", "))
 		}
 	}
 	return "", "", remoteReadError(remoteName, err)
@@ -389,6 +402,15 @@ func mapSSHHost(domain string) string {
 		return api
 	}
 	return domain
+}
+
+// gitRemoteNames lists the repository's remotes, sorted by git.
+func gitRemoteNames() ([]string, error) {
+	out, err := exec.Command("git", "remote").Output()
+	if err != nil {
+		return nil, err
+	}
+	return strings.Fields(string(out)), nil
 }
 
 func gitRemoteURL(name string) (string, error) {
