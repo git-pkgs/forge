@@ -162,6 +162,12 @@ func RefExists(ctx context.Context, dir, ref string) bool {
 	return err == nil
 }
 
+// AddRemote adds a remote called name that points at url.
+func AddRemote(ctx context.Context, dir, name, url string) error {
+	_, err := runGit(ctx, dir, "remote", "add", "--", name, url)
+	return err
+}
+
 // Remotes returns the names of the configured remotes.
 func Remotes(ctx context.Context, dir string) ([]string, error) {
 	out, err := runGit(ctx, dir, "remote")

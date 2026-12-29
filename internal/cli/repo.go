@@ -1,14 +1,17 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/git-pkgs/forge"
 	"github.com/git-pkgs/forge/internal/config"
+	"github.com/git-pkgs/forge/internal/git"
 	"github.com/git-pkgs/forge/internal/output"
 	"github.com/git-pkgs/forge/internal/resolve"
 	"github.com/spf13/cobra"
@@ -433,6 +436,7 @@ func repoForkCmd() *cobra.Command {
 		flagOwner string
 		flagName  string
 		flagClone bool
+		flagAdd   string
 	)
 
 	cmd := &cobra.Command{
@@ -450,6 +454,14 @@ func repoForkCmd() *cobra.Command {
 				return err
 			}
 
+			// Check the name before asking for the fork, so a bad name can't
+			// leave a fork behind that was never added.
+			if cmd.Flags().Changed("add-remote") {
+				if err := checkNewRemoteName(cmd.Context(), flagAdd); err != nil {
+					return err
+				}
+			}
+
 			opts := forges.ForkRepoOpts{
 				Owner: flagOwner,
 				Name:  flagName,
@@ -458,6 +470,17 @@ func repoForkCmd() *cobra.Command {
 			r, err := forge.Repos().Fork(cmd.Context(), owner, repoName, opts)
 			if err != nil {
 				return err
+			}
+
+			if cmd.Flags().Changed("add-remote") {
+				url := cloneURL(domain, r.CloneURL, r.SSHURL)
+				if url == "" {
+					return fmt.Errorf("fork created at %s, but it has no clone URL to add as remote %q", r.HTMLURL, flagAdd)
+				}
+				if err := git.AddRemote(cmd.Context(), "", flagAdd, url); err != nil {
+					return fmt.Errorf("fork created at %s, but adding remote %q failed: %w", r.HTMLURL, flagAdd, err)
+				}
+				_, _ = fmt.Fprintf(os.Stderr, "Added remote %s (%s)\n", flagAdd, url)
 			}
 
 			p := printer()
@@ -483,6 +506,8 @@ func repoForkCmd() *cobra.Command {
 	cmd.Flags().StringVar(&flagOwner, "owner", "", "Target owner/org for the fork")
 	cmd.Flags().StringVar(&flagName, "name", "", "Name for the fork")
 	cmd.Flags().BoolVarP(&flagClone, "clone", "c", false, "Clone the fork after creation")
+	cmd.Flags().StringVar(&flagAdd, "add-remote", "", "Add the fork as a Git remote with this name in the current checkout")
+	cmd.MarkFlagsMutuallyExclusive("clone", "add-remote")
 	return cmd
 }
 
@@ -734,4 +759,24 @@ func repoContributorsCmd() *cobra.Command {
 
 func domainFromFlags() string {
 	return resolve.Domain(flagForgeType)
+}
+
+// checkNewRemoteName fails unless name can be added as a new remote of the
+// current repository: it must be a usable name, there must be a repository,
+// and no remote may have that name yet.
+func checkNewRemoteName(ctx context.Context, name string) error {
+	if name == "" {
+		return fmt.Errorf("--add-remote must not be empty")
+	}
+	if strings.HasPrefix(name, "-") {
+		return fmt.Errorf("--add-remote name %q must not start with a dash", name)
+	}
+	remotes, err := git.Remotes(ctx, "")
+	if err != nil {
+		return fmt.Errorf("--add-remote needs a git repository: %w", err)
+	}
+	if slices.Contains(remotes, name) {
+		return fmt.Errorf("remote %q already exists", name)
+	}
+	return nil
 }
