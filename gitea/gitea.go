@@ -2,6 +2,7 @@ package gitea
 
 import (
 	"context"
+	"fmt"
 	forge "github.com/git-pkgs/forge"
 	"net/http"
 	"strings"
@@ -183,6 +184,21 @@ func (s *giteaRepoService) listUserRepos(_ context.Context, owner string, perPag
 	return all, nil
 }
 
+// createScopeHint explains a missing-scope 403 from repository creation.
+// Gitea and Forgejo scope tokens by API route group, and a personal
+// repository is created through /user/repos, so it needs write:user on top
+// of write:repository. The server only names the missing scope, which reads
+// as though the token were being asked to modify the user.
+func createScopeHint(owner string, resp *gitea.Response, err error) error {
+	if resp == nil || resp.StatusCode != http.StatusForbidden || !strings.Contains(err.Error(), "required scope") {
+		return err
+	}
+	if owner != "" {
+		return fmt.Errorf("%w\ncreating a repository in an organization needs a token with the write:organization and write:repository scopes", err)
+	}
+	return fmt.Errorf("%w\ncreating a repository in your own account goes through the user API, so the token needs the write:user and write:repository scopes; creating it in an organization needs write:organization and write:repository instead", err)
+}
+
 func (s *giteaRepoService) Create(ctx context.Context, opts forge.CreateRepoOpts) (*forge.Repository, error) {
 	gOpts := gitea.CreateRepoOption{
 		Name:        opts.Name,
@@ -226,7 +242,7 @@ func (s *giteaRepoService) Create(ctx context.Context, opts forge.CreateRepoOpts
 		if resp != nil && resp.StatusCode == http.StatusNotFound {
 			return nil, forge.ErrOwnerNotFound
 		}
-		return nil, wrapErr("create repo", resp, err)
+		return nil, createScopeHint(opts.Owner, resp, wrapErr("create repo", resp, err))
 	}
 
 	result := convertGiteaRepo(r)
