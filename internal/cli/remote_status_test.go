@@ -35,7 +35,8 @@ func TestRemoteStatus(t *testing.T) {
 	// The fork has one independent commit. The current branch is two
 	// commits ahead of origin, and the mirror is up to date.
 	mustGit(t, dir, "commit", "--allow-empty", "-m", "fork only")
-	mustGit(t, dir, "update-ref", "refs/remotes/fork/topic/fix", "HEAD")
+	mustGit(t, dir, "config", "remote.fork.fetch", "+refs/heads/*:refs/remotes/custom/*")
+	mustGit(t, dir, "update-ref", "refs/remotes/custom/topic/fix", "HEAD")
 	mustGit(t, dir, "checkout", "-b", "topic/fix", "HEAD^")
 	mustGit(t, dir, "update-ref", "refs/remotes/origin/topic/fix", "HEAD")
 	mustGit(t, dir, "commit", "--allow-empty", "-m", "local 1")
@@ -83,14 +84,42 @@ func TestRemoteStatus(t *testing.T) {
 	}
 	fork, mirror, missing := rows[0], rows[1], rows[2]
 	if fork["remote"] != "fork" || fork["branch"] != "topic/fix" ||
-		fork["local_ref"] != "refs/remotes/fork/topic/fix" || fork["ahead"] != 2.0 || fork["behind"] != 1.0 {
+		fork["local_ref"] != "refs/remotes/custom/topic/fix" || fork["ahead"] != 2.0 || fork["behind"] != 1.0 {
 		t.Errorf("wrong comparison for fork: %v", fork)
 	}
 	if mirror["missing"] != false || mirror["ahead"] != 0.0 || mirror["behind"] != 0.0 {
 		t.Errorf("expected an up-to-date mirror: %v", mirror)
 	}
-	if missing["missing"] != true || missing["ahead"] != nil || missing["behind"] != nil {
+	ahead, hasAhead := missing["ahead"]
+	behind, hasBehind := missing["behind"]
+	if missing["missing"] != true || !hasAhead || ahead != nil || !hasBehind || behind != nil {
 		t.Errorf("expected missing ref without counts: %v", missing)
+	}
+}
+
+func TestRemoteStatusUnmappedBranch(t *testing.T) {
+	dir := setupTestRepo(t, "https://example.com/owner/repo.git")
+	t.Chdir(dir)
+	mustGit(t, dir, "checkout", "-b", "topic")
+	mustGit(t, dir, "config", "--unset-all", "remote.origin.fetch")
+	mustGit(t, dir, "remote", "add", "fork", "https://example.com/fork/repo.git")
+	mustGit(t, dir, "config", "--add", "remote.fork.fetch", "^refs/heads/topic")
+	// Stale refs must not count if a fetch would no longer update them.
+	for _, name := range []string{"origin", "fork"} {
+		mustGit(t, dir, "update-ref", "refs/remotes/"+name+"/topic", "HEAD")
+	}
+	out, err := runRemoteStatus(t, "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []map[string]any
+	if err := json.Unmarshal([]byte(out), &rows); err != nil || len(rows) != 2 {
+		t.Fatalf("expected two remote statuses, got %s (%v)", out, err)
+	}
+	for _, row := range rows {
+		if row["missing"] != true || row["local_ref"] != "" {
+			t.Errorf("unmapped branch used a stale ref: %v", row)
+		}
 	}
 }
 

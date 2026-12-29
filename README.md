@@ -156,9 +156,12 @@ Precedence from highest to lowest: CLI flags, environment variables, `.forge`, `
 each remote. AHEAD counts commits only on the current branch and BEHIND
 counts commits only on the remote-tracking branch.
 
-The command reads local tracking refs without fetching. A missing ref
-means the branch hasn't been fetched or doesn't exist on that remote.
-Run `git fetch --all --prune` first if you need an up-to-date comparison.
+The command reads local tracking refs without fetching. Run
+`git fetch --all --prune` first to refresh the configured refs.
+
+With `-o json`, `local_ref` is the first matching fetch destination for that
+remote, or an empty string if no mapping applies or the branch is excluded.
+If the ref is absent or unmapped, `missing` is true and both counts are null.
 
 ### Read-only mode
 

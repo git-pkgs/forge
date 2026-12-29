@@ -36,7 +36,12 @@ fetching. Run 'git fetch --all --prune' first to refresh them.`,
 			if branch == "" {
 				return fmt.Errorf("cannot compare remotes with a detached HEAD")
 			}
-			if !git.RefExists(ctx, "", "HEAD") {
+			// Pin the named branch once, even if HEAD moves between remotes.
+			tip, err := git.RefOID(ctx, "", "refs/heads/"+branch)
+			if err != nil {
+				return err
+			}
+			if tip == "" {
 				return fmt.Errorf("branch %q has no commits", branch)
 			}
 
@@ -46,11 +51,20 @@ fetching. Run 'git fetch --all --prune' first to refresh them.`,
 			}
 			statuses := make([]remoteStatus, 0, len(remotes))
 			for _, remote := range remotes {
-				ref := "refs/remotes/" + remote + "/" + branch
-				s := remoteStatus{Remote: remote, Branch: branch, LocalRef: ref}
-				s.Missing = !git.RefExists(ctx, "", ref)
+				ref, err := git.TrackingRef(ctx, "", remote, branch)
+				if err != nil {
+					return err
+				}
+				var target string
+				if ref != "" {
+					target, err = git.RefOID(ctx, "", ref)
+					if err != nil {
+						return err
+					}
+				}
+				s := remoteStatus{Remote: remote, Branch: branch, LocalRef: ref, Missing: target == ""}
 				if !s.Missing {
-					ahead, behind, err := git.AheadBehind(ctx, "", ref)
+					ahead, behind, err := git.AheadBehind(ctx, "", tip, target)
 					if err != nil {
 						return err
 					}
