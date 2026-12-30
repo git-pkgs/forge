@@ -5,6 +5,7 @@ import (
 	"fmt"
 	forge "github.com/git-pkgs/forge"
 	"net/http"
+	"strconv"
 
 	"code.gitea.io/sdk/gitea"
 )
@@ -81,9 +82,23 @@ func (s *giteaMilestoneService) List(ctx context.Context, owner, repo string, op
 	return all, nil
 }
 
-func resolveMilestoneID(client *gitea.Client, owner, repo, name string) (int64, error) {
+// resolveMilestoneID finds a milestone by title, or by ID if no title matches.
+func resolveMilestoneID(ctx context.Context, client *gitea.Client, owner, repo, name string) (int64, error) {
 	if name == "" {
 		return 0, nil
+	}
+	// The server tries a number as an ID first, so look for that title here.
+	// Base 0 matches how the server parses it.
+	if n, _ := strconv.ParseInt(name, 0, 64); n != 0 {
+		milestones, err := (&giteaMilestoneService{client: client}).List(ctx, owner, repo, forge.ListMilestoneOpts{State: stateAll})
+		if err != nil {
+			return 0, err
+		}
+		for _, m := range milestones {
+			if m.Title == name {
+				return int64(m.Number), nil
+			}
+		}
 	}
 	m, resp, err := client.GetMilestoneByName(owner, repo, name)
 	if err != nil {

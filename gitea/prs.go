@@ -261,7 +261,7 @@ func (s *giteaPRService) Create(ctx context.Context, owner, repo string, opts fo
 		gOpts.Labels = ids
 	}
 	if opts.Milestone != "" {
-		id, err := resolveMilestoneID(s.client, owner, repo, opts.Milestone)
+		id, err := resolveMilestoneID(ctx, s.client, owner, repo, opts.Milestone)
 		if err != nil {
 			return nil, fmt.Errorf("resolving milestone: %w", err)
 		}
