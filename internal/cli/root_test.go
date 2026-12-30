@@ -1,13 +1,16 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -137,5 +140,84 @@ func TestRemotePrecedence(t *testing.T) {
 				t.Fatalf("output does not contain selected repo %q: %s", tt.wantRepo, stdout)
 			}
 		})
+	}
+}
+
+func TestRemoteFlagCompletesGitRemoteNames(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+
+	dir := t.TempDir()
+	t.Chdir(dir)
+	mustGit(t, dir, "init", "-q")
+	mustGit(t, dir, "remote", "add", "codeberg", "https://codeberg.org/owner/repo.git")
+	mustGit(t, dir, "remote", "add", "origin", "https://github.com/owner/repo.git")
+	mustGit(t, dir, "remote", "add", "company", "https://github.com/other/repo.git")
+
+	// File suggestions are turned off so a typo does not offer files.
+	const noFileComp = ":4"
+
+	tests := []struct {
+		name       string
+		toComplete string
+		want       []string
+	}{
+		{name: "prefix selects matching remotes", toComplete: "co", want: []string{"codeberg", "company"}},
+		{name: "longer prefix narrows the match", toComplete: "code", want: []string{"codeberg"}},
+		{name: "empty prefix lists every remote", toComplete: "", want: []string{"codeberg", "company", "origin"}},
+		{name: "no match offers nothing", toComplete: "zz", want: nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out bytes.Buffer
+			rootCmd.SetOut(&out)
+			rootCmd.SetErr(io.Discard)
+			t.Cleanup(func() { rootCmd.SetOut(nil); rootCmd.SetErr(nil); rootCmd.SetArgs(nil) })
+			rootCmd.SetArgs([]string{"__complete", "--remote", tt.toComplete})
+			if err := rootCmd.Execute(); err != nil {
+				t.Fatalf("__complete: %v", err)
+			}
+
+			lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+			if got := lines[len(lines)-1]; got != noFileComp {
+				t.Errorf("directive = %q, want %q (no file completion)", got, noFileComp)
+			}
+			var got []string
+			for _, l := range lines[:len(lines)-1] {
+				if l != "" && !strings.HasPrefix(l, "Completion ended") {
+					got = append(got, strings.SplitN(l, "\t", 2)[0])
+				}
+			}
+			if strings.Join(got, ",") != strings.Join(tt.want, ",") {
+				t.Errorf("completions = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRemoteFlagCompletionOutsideARepoOffersNothing(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	t.Chdir(t.TempDir())
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(t.TempDir()))
+
+	var out bytes.Buffer
+	rootCmd.SetOut(&out)
+	rootCmd.SetErr(io.Discard)
+	t.Cleanup(func() { rootCmd.SetOut(nil); rootCmd.SetErr(nil); rootCmd.SetArgs(nil) })
+	rootCmd.SetArgs([]string{"__complete", "--remote", ""})
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatalf("__complete: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if got := lines[len(lines)-1]; got != ":4" {
+		t.Errorf("directive = %q, want :4", got)
+	}
+	for _, l := range lines[:len(lines)-1] {
+		if l != "" && !strings.HasPrefix(l, "Completion ended") {
+			t.Errorf("unexpected completion %q outside a git repository", l)
+		}
 	}
 }
