@@ -980,7 +980,7 @@ func gitCheckout(ctx context.Context, remote, remoteRef, localBranch string, det
 		src = "refs/heads/" + src
 	}
 	refspec := fmt.Sprintf("+%s:refs/remotes/%s/%s", src, remote, localBranch)
-	fetchCmd := exec.CommandContext(ctx, "git", "fetch", "--", remote, refspec)
+	fetchCmd := git.Command(ctx, "", "fetch", "--", remote, refspec)
 	fetchCmd.Stdout = os.Stdout
 	fetchCmd.Stderr = os.Stderr
 	if err := fetchCmd.Run(); err != nil {

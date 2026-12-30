@@ -62,6 +62,29 @@ Command for token (e.g. rbw get github.com): rbw get github-token
 
 Check what's configured with `forge auth status`.
 
+#### Using the tokens with git
+
+`forge` talks to the forge's API and leaves pushing and pulling to git, which has its own credentials. To let git use the tokens you gave `forge auth login` for HTTPS remotes, run:
+
+```
+forge auth setup-git                            # every host forge has a token for
+forge auth setup-git --domain gitea.example.com # just one host
+```
+
+This registers `forge auth git-credential` as a [credential helper](https://git-scm.com/docs/gitcredentials) in your global git config, for those hosts only, so git authenticates everywhere else as before. After that `git push`, `git pull` and `git clone` work without a prompt. An interactive `forge auth login` offers to do this for the host you logged in to.
+
+To use the tokens for a single command without changing git's config, which suits CI and shared machines, run git through forge:
+
+```
+forge git push -u origin main
+forge git clone https://gitea.example.com/me/project.git
+forge --host gitea.example.com git fetch --all   # answer for this host only
+```
+
+`forge git` passes everything after `git` straight to git and returns its exit status. Forge's own git operations (`forge repo clone`, `--push`, `forge pr checkout`) get credentials the same way, so they work without `setup-git`. For these runs forge's token takes precedence over any other credential helper for that host. With `--read-only` or `FORGE_READ_ONLY`, forge gives git no token at all, since it can't limit git to reads: `forge git` refuses to run and the helper stays silent.
+
+The token is never copied into git's config: git asks forge each time, so a later `forge auth login` or a `token-cmd` takes effect immediately. A host that already has a credential helper of its own, such as one set up by `gh auth setup-git`, is skipped unless you name it with `--domain`. The helper only answers for hosts forge has a token for, never sends a token over plain `http://` unless that host is configured with `scheme = http`, and uses `FORGE_TOKEN` only for the host named by `FORGE_HOST`. SSH remotes aren't affected. The token needs whatever scope the forge requires for git access, typically read and write on repositories.
+
 Tokens are resolved in this order: CLI flags, environment variables (`FORGE_TOKEN`, `GITHUB_TOKEN`/`GH_TOKEN`, `GITLAB_TOKEN`, `FORGEJO_TOKEN`/`GITEA_TOKEN`, `CODEFLOE_TOKEN`, `BITBUCKET_TOKEN`, `TANGLED_TOKEN`, `UPSTREAM_TOKEN`), then the config file at `~/.config/forge/config`. `FORGE_TOKEN` applies to any host, the others only to their own public one: `FORGEJO_TOKEN` and `GITEA_TOKEN` to codeberg.org, `CODEFLOE_TOKEN` to codefloe.com. The target host is inferred from the current directory's git remote; use `--host` to override it (for example `forge --host gitea.com repo list someone`). `FORGE_HOST` sets the host for `-R OWNER/REPO` and for commands that don't act on the current repo, but doesn't override the current repo's remote.
 
 Radicle repositories have no owner, so they're selected by repository ID: `-R rad:<RID>` or `-R HOST/rad:<RID>`. Inside a clone made with `rad clone` or `rad init`, the ID is read from its `rad://` remote, so `-R` isn't needed. That remote is usually called `rad`, and it's used automatically when there's no `origin`. If the clone also has an `origin`, pick the Radicle remote with `--remote rad` (for example `forge --remote rad --host seed.radicle.dev repo view`). The node to query comes from the host in `-R`, `--host`, `FORGE_HOST` or a section with `type = radicle` in your user config (a project `.forge` file can't pick the node). There's no default node, so a repository ID is never sent to a seed you didn't choose. For example `forge --host seed.radicle.dev -R rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5 file ls`. The Radicle backend is read-only over `radicle-httpd` and currently covers repositories, branches, tags and files.

@@ -39,8 +39,10 @@ func TestAuthCmd(t *testing.T) {
 
 	subcommands := cmd.Commands()
 	want := map[string]bool{
-		"login":  false,
-		"status": false,
+		"login":          false,
+		"status":         false,
+		"setup-git":      false,
+		"git-credential": false,
 	}
 
 	for _, sub := range subcommands {

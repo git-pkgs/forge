@@ -29,6 +29,17 @@ var rootCmd = &cobra.Command{
 	Short:        "Work with git forges from the command line",
 	Long:         "Supports GitHub, GitLab, Gitea, Forgejo, Arbinel, Bitbucket Cloud, Gerrit, and Tangled through a single interface.",
 	SilenceUsage: true,
+	// Parse the global flags that come before a subcommand at the root, so
+	// "forge --host X git ..." keeps --host out of the arguments handed to
+	// git, which parses no flags of its own.
+	TraverseChildren: true,
+	// With TraverseChildren cobra no longer rejects an unknown command
+	// itself, so the root does: no arguments shows the help, as before, and
+	// anything else is the error cobra used to give.
+	Args: unknownCommandArgs,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return cmd.Help()
+	},
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 		cfg, _ := config.Load()
 		if cfg != nil {
@@ -63,6 +74,24 @@ var rootCmd = &cobra.Command{
 		resolve.SetReadOnly(readOnly)
 		return nil
 	},
+}
+
+// unknownCommandArgs rejects positional arguments to the root command with
+// the message, suggestions and usage hint cobra prints for a mistyped command.
+func unknownCommandArgs(cmd *cobra.Command, args []string) error {
+	if len(args) == 0 {
+		return nil
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "unknown command %q for %q", args[0], cmd.CommandPath())
+	if suggestions := cmd.SuggestionsFor(args[0]); len(suggestions) > 0 {
+		b.WriteString("\n\nDid you mean this?\n")
+		for _, s := range suggestions {
+			fmt.Fprintf(&b, "\t%v\n", s)
+		}
+	}
+	fmt.Fprintf(&b, "\nRun '%v --help' for usage.", cmd.CommandPath())
+	return errors.New(b.String())
 }
 
 func Execute() error {
