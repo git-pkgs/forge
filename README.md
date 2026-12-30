@@ -174,12 +174,13 @@ forge pr resolve 42 --ours                     # keep the pull request's side of
 forge pr resolve 42 --file main.go=resolved.go --head-sha <sha> --base-sha <sha>
 forge pages status
 forge pages log
+forge package vulnerabilities owner/image 1.0  # scan results of a container image, if the server scans it
 forge commit change-id main                    # Jujutsu change ID of a commit
 ```
 
 `pr resolve` commits a merge of the base branch into the pull request's branch. Every conflicted file needs a resolution, and `--ours` or `--theirs` covers those without a `--file`. `--file` needs the SHAs that `pr conflicts` printed, so a resolution is refused if either branch has moved since.
 
-codefloe.com is set up already. Arbinel can't be told apart from Forgejo by detection, so set `type = arbinel` for any other instance, or pass `--forge-type arbinel`.
+codefloe.com is set up already, and other instances are detected by the `X-Arbinel-Version` header that Arbinel sends since 1.6.0. Older versions, and instances that hide their version in the footer, need `type = arbinel` or `--forge-type arbinel`.
 
 ### Attestations
 
@@ -320,6 +321,7 @@ Self-hosted instances can be registered explicitly or detected automatically:
 
 ```go
 import (
+    "github.com/git-pkgs/forge/arbinel"
     "github.com/git-pkgs/forge/gitea"
     "github.com/git-pkgs/forge/gitlab"
     "github.com/git-pkgs/forge/radicle"
@@ -338,6 +340,7 @@ err := client.RegisterDomain(ctx, "git.example.com", token, forges.ForgeBuilders
     Gitea:  gitea.New,
     Tangled: tangled.New,
     Radicle: radicle.New,
+    Arbinel: arbinel.New,
 })
 ```
 
