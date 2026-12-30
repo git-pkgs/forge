@@ -46,7 +46,7 @@ func TestRemoteFlagHelp(t *testing.T) {
 		t.Fatal("remote flag not found")
 	}
 
-	want := "Git remote to use when --repo (-R) is not specified (default from config, otherwise origin)"
+	want := "Git remote to use when --repo (-R) is not specified (default from forge remote set-default, then config, otherwise origin)"
 	if flag.Usage != want {
 		t.Errorf("remote flag help = %q, want %q", flag.Usage, want)
 	}

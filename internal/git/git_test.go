@@ -426,6 +426,17 @@ func TestDefaultRemoteIsLocalToTheCheckout(t *testing.T) {
 	}
 }
 
+func TestUnsetDefaultRemoteOutsideARepoFails(t *testing.T) {
+	isolateGlobalGitConfig(t)
+	dir := t.TempDir()
+	// The system temp dir can itself sit inside a repository.
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
+
+	if err := UnsetDefaultRemote(context.Background(), dir); err == nil {
+		t.Fatal("UnsetDefaultRemote outside a git repository returned nil, want an error")
+	}
+}
+
 func TestGetPRNumberGhFormat(t *testing.T) {
 	dir := initGitRepo(t)
 	ctx := context.Background()

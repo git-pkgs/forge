@@ -22,8 +22,9 @@ func remoteSetDefaultCmd() *cobra.Command {
 	var flagUnset bool
 
 	cmd := &cobra.Command{
-		Use:   "set-default <remote>",
-		Short: "Choose the default remote for this checkout",
+		Use:               "set-default <remote>",
+		ValidArgsFunction: completeRemoteNames,
+		Short:             "Choose the default remote for this checkout",
 		Long: `Save the Git remote forge reads for this checkout in its local Git config
 (forge.remote), so a fork checkout can default to upstream without touching the
 project's .forge file or the user config.

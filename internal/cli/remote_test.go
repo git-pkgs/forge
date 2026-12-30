@@ -110,3 +110,30 @@ func TestRemoteSetDefaultUnsetTakesNoName(t *testing.T) {
 		t.Fatal("expected an error when --unset is given a remote name")
 	}
 }
+
+func TestRemoteSetDefaultCompletesRemoteNames(t *testing.T) {
+	newRemoteTestRepo(t)
+	resetCmd(rootCmd)
+	var out bytes.Buffer
+	rootCmd.SetOut(&out)
+	rootCmd.SetErr(io.Discard)
+	t.Cleanup(func() { resetCmd(rootCmd); rootCmd.SetArgs(nil); rootCmd.SetOut(nil); rootCmd.SetErr(nil) })
+	rootCmd.SetArgs([]string{"__complete", "remote", "set-default", "up"})
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatalf("__complete: %v", err)
+	}
+
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if got := lines[len(lines)-1]; got != ":4" {
+		t.Errorf("directive = %q, want :4 (no file completion)", got)
+	}
+	var got []string
+	for _, l := range lines[:len(lines)-1] {
+		if l != "" && !strings.HasPrefix(l, "Completion ended") {
+			got = append(got, strings.SplitN(l, "\t", 2)[0])
+		}
+	}
+	if strings.Join(got, ",") != "upstream" {
+		t.Errorf("completions = %v, want [upstream]", got)
+	}
+}

@@ -3,6 +3,7 @@ package git
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"regexp"
@@ -186,13 +187,17 @@ func SetDefaultRemote(ctx context.Context, dir, name string) error {
 	return err
 }
 
+// configKeyNotSet is the exit status git config uses when the key is not set.
+const configKeyNotSet = 5
+
 // UnsetDefaultRemote removes the checkout's default remote. It is not an error
-// when none was set.
+// when none was set, but a failure such as running outside a repository is.
 func UnsetDefaultRemote(ctx context.Context, dir string) error {
-	if _, err := getLocalConfig(ctx, dir, defaultRemoteKey); err != nil {
+	_, err := runGit(ctx, dir, "config", "--local", "--unset", defaultRemoteKey)
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == configKeyNotSet {
 		return nil
 	}
-	_, err := runGit(ctx, dir, "config", "--local", "--unset", defaultRemoteKey)
 	return err
 }
 
