@@ -471,29 +471,3 @@ func TestRefOIDMissingAndGitError(t *testing.T) {
 		t.Error("expected an error outside a repository")
 	}
 }
-
-func TestTrackingRef(t *testing.T) {
-	dir := initGitRepo(t)
-	isolateGlobalGitConfig(t)
-	for _, spec := range []string{
-		"+refs/heads/main:refs/remotes/origin/trunk",
-		"release:remotes/backup/stable",
-		"heads/test:snapshot",
-		"+refs/heads/topic/*-dev:refs/remotes/origin/test/*",
-		"^refs/heads/topic/private-*",
-	} {
-		mustGit(t, dir, "config", "--add", "remote.origin.fetch", spec)
-	}
-	for branch, want := range map[string]string{
-		"main":              "refs/remotes/origin/trunk",
-		"release":           "refs/remotes/backup/stable",
-		"test":              "refs/heads/snapshot",
-		"topic/ui/fix-dev":  "refs/remotes/origin/test/ui/fix",
-		"topic/private-dev": "",
-		"other":             "",
-	} {
-		if got, err := TrackingRef(t.Context(), dir, "origin", branch); err != nil || got != want {
-			t.Errorf("TrackingRef(%q) = %q, %v; want %q", branch, got, err, want)
-		}
-	}
-}

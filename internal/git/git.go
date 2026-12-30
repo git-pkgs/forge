@@ -172,54 +172,6 @@ func Remotes(ctx context.Context, dir string) ([]string, error) {
 	return strings.Fields(out), nil
 }
 
-// TrackingRef maps the same-named branch through the remote's fetch
-// refspecs. A negative refspec excludes the branch regardless of order.
-func TrackingRef(ctx context.Context, dir, remote, branch string) (string, error) {
-	specs, err := runGit(ctx, dir, "config", "--get-all", "remote."+remote+".fetch")
-	if err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && exit.ExitCode() == 1 {
-			return "", nil
-		}
-		return "", err
-	}
-
-	name := "refs/heads/" + branch
-	var ref string
-	for spec := range strings.SplitSeq(specs, "\n") {
-		src, dst, _ := strings.Cut(strings.TrimPrefix(spec, "+"), ":")
-		src, exclude := strings.CutPrefix(src, "^")
-		if prefix, suffix, wildcard := strings.Cut(src, "*"); wildcard {
-			rest, ok := strings.CutPrefix(name, prefix)
-			match, ends := strings.CutSuffix(rest, suffix)
-			if !ok || !ends {
-				continue
-			}
-			dst = strings.Replace(dst, "*", match, 1)
-		} else if src != name {
-			// Only exact positive sources can omit refs/heads/.
-			if exclude || (src != branch && src != "heads/"+branch) {
-				continue
-			}
-		}
-		if exclude {
-			return "", nil
-		}
-		if ref == "" {
-			ref = dst
-		}
-	}
-	// Git expands shorthand destinations when it writes the fetched ref.
-	switch {
-	case ref == "" || strings.HasPrefix(ref, "refs/"):
-		return ref, nil
-	case strings.HasPrefix(ref, "heads/"), strings.HasPrefix(ref, "tags/"), strings.HasPrefix(ref, "remotes/"):
-		return "refs/" + ref, nil
-	default:
-		return "refs/heads/" + ref, nil
-	}
-}
-
 // RefOID returns the object ID of an exact ref, or an empty string if absent.
 func RefOID(ctx context.Context, dir, ref string) (string, error) {
 	oid, err := runGit(ctx, dir, "show-ref", "--verify", "--hash", "--", ref)

@@ -51,16 +51,10 @@ fetching. Run 'git fetch --all --prune' first to refresh them.`,
 			}
 			statuses := make([]remoteStatus, 0, len(remotes))
 			for _, remote := range remotes {
-				ref, err := git.TrackingRef(ctx, "", remote, branch)
+				ref := "refs/remotes/" + remote + "/" + branch
+				target, err := git.RefOID(ctx, "", ref)
 				if err != nil {
 					return err
-				}
-				var target string
-				if ref != "" {
-					target, err = git.RefOID(ctx, "", ref)
-					if err != nil {
-						return err
-					}
 				}
 				s := remoteStatus{Remote: remote, Branch: branch, LocalRef: ref, Missing: target == ""}
 				if !s.Missing {
@@ -83,22 +77,29 @@ func printRemoteStatus(statuses []remoteStatus) error {
 		return p.PrintJSON(statuses)
 	}
 
-	rows := make([][]string, 0, len(statuses))
-	for _, s := range statuses {
-		ahead, behind, source := "-", "-", "missing local ref"
-		if !s.Missing {
-			ahead, behind = strconv.Itoa(*s.Ahead), strconv.Itoa(*s.Behind)
-			source = "local tracking ref"
+	if p.Format == output.Plain {
+		lines := make([]string, len(statuses))
+		for i, s := range statuses {
+			lines[i] = strings.Join(s.row(), "\t")
 		}
-		row := []string{output.Sanitize(s.Remote), output.Sanitize(s.Branch), ahead, behind, source}
-		if p.Format == output.Plain {
-			p.PrintPlain([]string{strings.Join(row, "\t")})
-		} else {
-			rows = append(rows, row)
-		}
+		p.PrintPlain(lines)
+		return nil
 	}
-	if p.Format == output.Table {
-		p.PrintTable([]string{"REMOTE", "BRANCH", "AHEAD", "BEHIND", "SOURCE"}, rows)
+
+	headers := []string{"REMOTE", "BRANCH", "AHEAD", "BEHIND", "SOURCE"}
+	rows := make([][]string, len(statuses))
+	for i, s := range statuses {
+		rows[i] = s.row()
 	}
+	p.PrintTable(headers, rows)
 	return nil
+}
+
+func (s remoteStatus) row() []string {
+	ahead, behind, source := "-", "-", "missing local ref"
+	if !s.Missing {
+		ahead, behind = strconv.Itoa(*s.Ahead), strconv.Itoa(*s.Behind)
+		source = "local tracking ref"
+	}
+	return []string{output.Sanitize(s.Remote), output.Sanitize(s.Branch), ahead, behind, source}
 }

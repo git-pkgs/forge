@@ -159,10 +159,6 @@ counts commits only on the remote-tracking branch.
 The command reads local tracking refs without fetching. Run
 `git fetch --all --prune` first to refresh the configured refs.
 
-With `-o json`, `local_ref` is the first matching fetch destination for that
-remote, or an empty string if no mapping applies or the branch is excluded.
-If the ref is absent or unmapped, `missing` is true and both counts are null.
-
 ### Read-only mode
 
 `--read-only`, or `FORGE_READ_ONLY=true` in the environment, stops forge from changing anything on the forge. Only GET, HEAD and OPTIONS requests are sent, so listing and viewing work as usual, and any command that would create, edit or delete something fails before its request leaves the machine. This covers `forge api` too, and `pr create --push` is refused before anything is pushed. It's meant for CI jobs, monitoring and audits that need a token but should never write with it.
