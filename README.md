@@ -24,6 +24,7 @@ forge pr create --fill
 forge pr review approve 42
 forge pr reviewer request 42 alice bob
 forge release list
+forge release copy v1.0.0 --from github --to codeberg
 forge ci list
 forge ci log 67890
 forge branch list
