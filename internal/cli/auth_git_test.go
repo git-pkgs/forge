@@ -71,6 +71,7 @@ func TestCredentialForAnswersForTheMatchingHost(t *testing.T) {
 func TestCredentialForPicksTheUsernameByForgeType(t *testing.T) {
 	tests := []struct {
 		name     string
+		host     string // defaults to git.example
 		section  config.DomainSection
 		username string // username Git already has from the URL
 		wantUser string
@@ -81,7 +82,12 @@ func TestCredentialForPicksTheUsernameByForgeType(t *testing.T) {
 		{name: "no type keeps the default username", section: config.DomainSection{Token: "tok"}, wantUser: "x-access-token", wantPass: "tok"},
 		{name: "a type from a project file does not count", section: config.DomainSection{Token: "alice:s3cret", Type: "gerrit"}, wantUser: "x-access-token", wantPass: "alice:s3cret"},
 		{name: "bitbucket uses its token username", section: config.DomainSection{Token: "bb_tok", UserType: "bitbucket"}, wantUser: "x-token-auth", wantPass: "bb_tok"},
-		{name: "bitbucket keeps a username from the URL", section: config.DomainSection{Token: "bb_tok", UserType: "bitbucket"}, username: "me@example.com", wantUser: "me@example.com", wantPass: "bb_tok"},
+		{name: "bitbucket replaces a username from the URL", section: config.DomainSection{Token: "bb_tok", UserType: "bitbucket"}, username: "alice", wantUser: "x-token-auth", wantPass: "bb_tok"},
+		{name: "bitbucket.org needs no type line", host: "bitbucket.org", section: config.DomainSection{Token: "bb_tok"}, username: "alice", wantUser: "x-token-auth", wantPass: "bb_tok"},
+		{name: "a project type does not make a host bitbucket", section: config.DomainSection{Token: "bb_tok", Type: "bitbucket"}, wantUser: "x-access-token", wantPass: "bb_tok"},
+		{name: "gitlab", section: config.DomainSection{Token: "glpat_x", UserType: "gitlab"}, wantUser: "x-access-token", wantPass: "glpat_x"},
+		{name: "gitea", section: config.DomainSection{Token: "gt_x", UserType: "gitea"}, wantUser: "x-access-token", wantPass: "gt_x"},
+		{name: "forgejo", section: config.DomainSection{Token: "fj_x", UserType: "forgejo"}, wantUser: "x-access-token", wantPass: "fj_x"},
 		{name: "gerrit splits user and password", section: config.DomainSection{Token: "alice:s3cret", UserType: "gerrit"}, wantUser: "alice", wantPass: "s3cret"},
 		{name: "gerrit keeps colons in the password", section: config.DomainSection{Token: "alice:s3:cret", UserType: "gerrit"}, wantUser: "alice", wantPass: "s3:cret"},
 		{name: "gerrit accepts the matching URL username", section: config.DomainSection{Token: "alice:s3cret", UserType: "gerrit"}, username: "alice", wantUser: "alice", wantPass: "s3cret"},
@@ -91,8 +97,12 @@ func TestCredentialForPicksTheUsernameByForgeType(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := &config.Config{Domains: map[string]config.DomainSection{"git.example": tt.section}}
-			req := map[string]string{"protocol": "https", "host": "git.example"}
+			host := tt.host
+			if host == "" {
+				host = "git.example"
+			}
+			cfg := &config.Config{Domains: map[string]config.DomainSection{host: tt.section}}
+			req := map[string]string{"protocol": "https", "host": host}
 			if tt.username != "" {
 				req["username"] = tt.username
 			}

@@ -23,8 +23,7 @@ const (
 	// accept any non-empty name next to a token; this is the one GitHub documents.
 	gitCredentialUsername = "x-access-token"
 
-	// bitbucketCredentialUsername is the fixed name Bitbucket Cloud documents
-	// for both access tokens and API tokens.
+	// bitbucketCredentialUsername is the name Bitbucket Cloud documents for tokens.
 	bitbucketCredentialUsername = "x-token-auth"
 )
 
@@ -91,9 +90,9 @@ func parseCredentialRequest(r io.Reader) map[string]string {
 	return req
 }
 
-// credentialFor answers a Git "get" request, or returns nil so Git moves on to
-// its next helper. The host comes from Git's request, and tokens come from the
-// user config alone because FORGE_TOKEN applies to every host.
+// credentialFor answers a Git "get" request, or nil to let Git try its next helper.
+// The host comes from Git's request, and tokens from the user config alone
+// because FORGE_TOKEN applies to every host.
 func credentialFor(cfg *config.Config, req map[string]string) (*gitCredential, error) {
 	if req["protocol"] != "https" || req["host"] == "" {
 		return nil, nil
@@ -113,17 +112,19 @@ func credentialFor(cfg *config.Config, req map[string]string) (*gitCredential, e
 		return nil, nil
 	}
 
-	username, password, ok := credentialIdentity(section.UserType, token, req["username"])
+	forgeType := section.UserType
+	if forgeType == "" && host == "bitbucket.org" {
+		forgeType = string(forges.Bitbucket)
+	}
+	username, password, ok := credentialIdentity(forgeType, token, req["username"])
 	if !ok {
 		return nil, nil
 	}
 	return &gitCredential{Username: username, Password: password}, nil
 }
 
-// credentialIdentity returns the username and password Git is given for a
-// stored token, by the forge type in the user config (a project file's type is
-// not trusted). requested is a username Git already has from the URL. It
-// reports false when the token cannot be used for this request.
+// credentialIdentity picks the username and password for a stored token by forge
+// type; it reports false when the token cannot answer this request.
 func credentialIdentity(forgeType, token, requested string) (username, password string, ok bool) {
 	switch forges.ForgeType(strings.ToLower(forgeType)) {
 	case forges.Gerrit:
@@ -134,10 +135,8 @@ func credentialIdentity(forgeType, token, requested string) (username, password 
 		}
 		return user, pass, true
 	case forges.Bitbucket:
-		if requested == "" {
-			requested = bitbucketCredentialUsername
-		}
-		return requested, token, true
+		// Git uses this name over the one in the URL, which clone URLs often carry.
+		return bitbucketCredentialUsername, token, true
 	}
 	if requested == "" {
 		requested = gitCredentialUsername
