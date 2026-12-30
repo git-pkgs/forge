@@ -26,6 +26,7 @@ func Builders() forges.ForgeBuilders {
 		Gerrit:  gerrit.New,
 		Tangled: tangled.New,
 		Radicle: radicle.New,
+		Arbinel: arbinel.New,
 	}
 }
 
