@@ -460,3 +460,81 @@ func mustGit(t *testing.T, dir string, args ...string) {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
 }
+
+func TestTrackingRemote(t *testing.T) {
+	isolateGlobalGitConfig(t)
+	dir := initGitRepo(t)
+	mustGit(t, dir, "config", "branch.feature.remote", "fork")
+	mustGit(t, dir, "config", "branch.feature.merge", "refs/heads/feature")
+	mustGit(t, dir, "config", "branch.local.remote", ".")
+
+	tests := []struct {
+		name   string
+		branch string
+		want   string
+	}{
+		{"tracked branch", "feature", "fork"},
+		{"branch without tracking", "other", ""},
+		{"branch tracking the local repo", "local", ""},
+		{"empty branch name", "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := TrackingRemote(context.Background(), dir, tt.branch); got != tt.want {
+				t.Errorf("TrackingRemote(%q) = %q, want %q", tt.branch, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestPushRemoteFor(t *testing.T) {
+	isolateGlobalGitConfig(t)
+
+	tests := []struct {
+		name   string
+		config [][]string
+		branch string
+		want   string
+	}{
+		{
+			name:   "branch pushRemote wins over everything",
+			config: [][]string{{"branch.feature.pushRemote", "fork"}, {"remote.pushDefault", "mine"}, {"branch.feature.remote", "upstream"}},
+			branch: "feature",
+			want:   "fork",
+		},
+		{
+			name:   "remote.pushDefault wins over the tracking remote",
+			config: [][]string{{"remote.pushDefault", "mine"}, {"branch.feature.remote", "upstream"}},
+			branch: "feature",
+			want:   "mine",
+		},
+		{
+			name:   "tracking remote when no push settings exist",
+			config: [][]string{{"branch.feature.remote", "upstream"}},
+			branch: "feature",
+			want:   "upstream",
+		},
+		{
+			name:   "remote.pushDefault applies to branches without tracking",
+			config: [][]string{{"remote.pushDefault", "mine"}},
+			branch: "other",
+			want:   "mine",
+		},
+		{
+			name:   "nothing configured",
+			branch: "feature",
+			want:   "",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := initGitRepo(t)
+			for _, kv := range tt.config {
+				mustGit(t, dir, "config", kv[0], kv[1])
+			}
+			if got := PushRemoteFor(context.Background(), dir, tt.branch); got != tt.want {
+				t.Errorf("PushRemoteFor(%q) = %q, want %q", tt.branch, got, tt.want)
+			}
+		})
+	}
+}

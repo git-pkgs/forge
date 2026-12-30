@@ -171,6 +171,35 @@ func Remotes(ctx context.Context, dir string) ([]string, error) {
 	return strings.Fields(out), nil
 }
 
+// TrackingRemote returns the remote that branch tracks, from
+// branch.<name>.remote. It returns "" when the branch has no tracking remote
+// or tracks the local repository (".").
+func TrackingRemote(ctx context.Context, dir, branch string) string {
+	if branch == "" {
+		return ""
+	}
+	out, err := runGit(ctx, dir, "config", "--get", "branch."+branch+".remote")
+	if err != nil || out == "." {
+		return ""
+	}
+	return out
+}
+
+// PushRemoteFor returns the remote Git would push branch to, following Git's
+// own order: branch.<name>.pushRemote, then remote.pushDefault, then
+// branch.<name>.remote. It returns "" when none of them is set.
+func PushRemoteFor(ctx context.Context, dir, branch string) string {
+	if branch != "" {
+		if out, err := runGit(ctx, dir, "config", "--get", "branch."+branch+".pushRemote"); err == nil && out != "" {
+			return out
+		}
+	}
+	if out, err := runGit(ctx, dir, "config", "--get", "remote.pushDefault"); err == nil && out != "" {
+		return out
+	}
+	return TrackingRemote(ctx, dir, branch)
+}
+
 // PushBranch pushes a local branch to the same branch name on a remote. It
 // configures upstream tracking only when the remote fetches from and pushes to
 // the same repository, so a fork push URL cannot replace existing tracking for
