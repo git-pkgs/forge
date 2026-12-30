@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -17,6 +19,9 @@ type arbinelMock struct {
 	mockForge
 	conflicts *forges.PRConflicts
 	resolved  *forges.ResolvePRConflictsOpts
+	scans     []forges.PackageScan
+	scanErr   error
+	scanned   []string
 	changeID  string
 }
 
@@ -39,6 +44,11 @@ func (m *arbinelMock) GetPagesStatus(context.Context, string, string) (*forges.P
 
 func (m *arbinelMock) GetPagesLog(context.Context, string, string) (string, error) {
 	return "built\n", nil
+}
+
+func (m *arbinelMock) ListPackageScans(_ context.Context, owner, packageType, name, version string) ([]forges.PackageScan, error) {
+	m.scanned = []string{owner, packageType, name, version}
+	return m.scans, m.scanErr
 }
 
 func (m *arbinelMock) GetChangeID(context.Context, string, string, string) (string, error) {
@@ -299,6 +309,64 @@ func TestPages(t *testing.T) {
 	}
 }
 
+func TestPackageVulnerabilities(t *testing.T) {
+	m := &arbinelMock{scans: []forges.PackageScan{{
+		Platform: "linux/amd64", Status: "done",
+		Vulnerabilities: []forges.PackageVulnerability{{ID: "CVE-1", Severity: "High", Package: "ssl", Version: "1", FixVersion: "2"}},
+	}}}
+	out, err := runWith(t, m, packageVulnerabilitiesCmd(), "team/app/worker", "1.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "CVE-1") {
+		t.Errorf("output = %q", out)
+	}
+	if want := []string{"team", "container", "app/worker", "1.0"}; !reflect.DeepEqual(m.scanned, want) {
+		t.Errorf("scanned %v, want %v", m.scanned, want)
+	}
+}
+
+func TestPackageVulnerabilitiesUnfinishedScan(t *testing.T) {
+	m := &arbinelMock{scans: []forges.PackageScan{
+		{Platform: "linux/arm64", Status: "failed", Error: "no\x1b space"},
+		{Platform: "linux/amd64", Status: "done", Vulnerabilities: []forges.PackageVulnerability{{ID: "CVE\x1b-1"}}},
+	}}
+	for format, wantOut := range map[string]string{"table": "CVE-1", "json": `"status": "failed"`} {
+		t.Run(format, func(t *testing.T) {
+			oldOutput, stderr := flagOutput, os.Stderr
+			t.Cleanup(func() { flagOutput, os.Stderr = oldOutput, stderr })
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			flagOutput, os.Stderr = format, w
+			out, err := runWith(t, m, packageVulnerabilitiesCmd(), "team/app", "1.0")
+			_ = w.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			warning, err := io.ReadAll(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := "forge: the scan of linux/arm64 is not complete: failed: no space\n"; string(warning) != want {
+				t.Errorf("stderr = %q, want %q", warning, want)
+			}
+			if !strings.Contains(out, wantOut) {
+				t.Errorf("output = %q, want it to contain %q", out, wantOut)
+			}
+		})
+	}
+}
+
+// The server answers 404 for a missing image and for one it does not scan.
+func TestPackageVulnerabilitiesNotFound(t *testing.T) {
+	_, err := runWith(t, &arbinelMock{scanErr: forges.ErrNotFound}, packageVulnerabilitiesCmd(), "team/app", "1.0")
+	if !errors.Is(err, forges.ErrNotFound) || !strings.Contains(err.Error(), "does not scan it") {
+		t.Errorf("err = %v", err)
+	}
+}
+
 func TestCommitChangeID(t *testing.T) {
 	out, err := runWith(t, &arbinelMock{changeID: "kxyz"}, commitChangeIDCmd(), "main")
 	if err != nil || out != "kxyz\n" {
@@ -314,12 +382,13 @@ func TestArbinelCommandsNotSupported(t *testing.T) {
 		cmd  *cobra.Command
 		args []string
 	}{
-		"issue move":       {issueMoveCmd(), []string{"1", "a/b"}},
-		"pr conflicts":     {prConflictsCmd(), []string{"1"}},
-		"pr resolve":       {prResolveCmd(), []string{"1", "--ours"}},
-		"pages status":     {pagesStatusCmd(), nil},
-		"pages log":        {pagesLogCmd(), nil},
-		"commit change-id": {commitChangeIDCmd(), []string{"main"}},
+		"issue move":              {issueMoveCmd(), []string{"1", "a/b"}},
+		"pr conflicts":            {prConflictsCmd(), []string{"1"}},
+		"pr resolve":              {prResolveCmd(), []string{"1", "--ours"}},
+		"pages status":            {pagesStatusCmd(), nil},
+		"pages log":               {pagesLogCmd(), nil},
+		"package vulnerabilities": {packageVulnerabilitiesCmd(), []string{"a/b", "1"}},
+		"commit change-id":        {commitChangeIDCmd(), []string{"main"}},
 	}
 	for name, tt := range tests {
 		_, err := runWith(t, &mockForge{}, tt.cmd, append([]string{}, tt.args...)...)
