@@ -426,6 +426,21 @@ func TestDefaultRemoteIsLocalToTheCheckout(t *testing.T) {
 	}
 }
 
+func TestUnsetDefaultRemoteClearsEveryValue(t *testing.T) {
+	dir := initGitRepo(t)
+	isolateGlobalGitConfig(t)
+	ctx := context.Background()
+	mustGit(t, dir, "config", "--local", "--add", "forge.remote", "origin")
+	mustGit(t, dir, "config", "--local", "--add", "forge.remote", "upstream")
+
+	if err := UnsetDefaultRemote(ctx, dir); err != nil {
+		t.Fatalf("UnsetDefaultRemote: %v", err)
+	}
+	if got := DefaultRemote(ctx, dir); got != "" {
+		t.Fatalf("DefaultRemote = %q after unset, want empty even with two values set", got)
+	}
+}
+
 func TestUnsetDefaultRemoteOutsideARepoFails(t *testing.T) {
 	isolateGlobalGitConfig(t)
 	dir := t.TempDir()
