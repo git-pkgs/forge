@@ -354,3 +354,50 @@ func TestGiteaListReposStopsPaginatingAtLimit(t *testing.T) {
 		t.Fatalf("expected List to stop after 1 request once Limit was reached, got %d requests", requests)
 	}
 }
+
+func TestGiteaCreateRepoMissingScopeHint(t *testing.T) {
+	forbidden := func(scope string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusForbidden)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"message": "token does not have at least one of required scope(s): [" + scope + "]",
+			})
+		}
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/version", giteaVersionHandler)
+	mux.HandleFunc("POST /api/v1/user/repos", forbidden("write:user"))
+	mux.HandleFunc("POST /api/v1/orgs/acme/repos", forbidden("write:organization"))
+	// A 403 that isn't about scopes gets no hint.
+	mux.HandleFunc("POST /api/v1/orgs/closed/repos", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(map[string]any{"message": "must be an organization owner"})
+	})
+
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	f := New(srv.URL, "tok", nil)
+
+	tests := []struct {
+		owner    string
+		want     string
+		wantHint bool
+	}{
+		{owner: "", want: "write:user and write:repository", wantHint: true},
+		{owner: "acme", want: "write:organization and write:repository", wantHint: true},
+		{owner: "closed", want: "must be an organization owner"},
+	}
+	for _, tt := range tests {
+		_, err := f.Repos().Create(context.Background(), forge.CreateRepoOpts{Name: "r", Owner: tt.owner})
+		if err == nil {
+			t.Fatalf("owner %q: expected an error", tt.owner)
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "403 Forbidden") || !strings.Contains(msg, tt.want) {
+			t.Errorf("owner %q: error %q should contain the status and %q", tt.owner, msg, tt.want)
+		}
+		if got := strings.Contains(msg, "\n"); got != tt.wantHint {
+			t.Errorf("owner %q: hint present = %v, want %v in %q", tt.owner, got, tt.wantHint, msg)
+		}
+	}
+}
