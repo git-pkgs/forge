@@ -85,9 +85,7 @@ func init() {
 	rootCmd.PersistentFlags().BoolVar(&flagReadOnly, "read-only", false, "Refuse API requests that could modify the forge (also FORGE_READ_ONLY=true)")
 }
 
-// completeRemoteNames completes --remote with the names from 'git remote'. It
-// only runs git, so it works offline, and it never offers file names. Outside
-// a repository there is nothing to offer.
+// completeRemoteNames completes --remote with the names from 'git remote'.
 func completeRemoteNames(cmd *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 	remotes, err := git.Remotes(cmd.Context(), "")
 	if err != nil {
