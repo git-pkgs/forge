@@ -162,6 +162,12 @@ func RefExists(ctx context.Context, dir, ref string) bool {
 	return err == nil
 }
 
+// AddRemote adds a remote called name that points at url.
+func AddRemote(ctx context.Context, dir, name, url string) error {
+	_, err := runGit(ctx, dir, "remote", "add", "--", name, url)
+	return err
+}
+
 // Remotes returns the names of the configured remotes.
 func Remotes(ctx context.Context, dir string) ([]string, error) {
 	out, err := runGit(ctx, dir, "remote")
@@ -193,6 +199,29 @@ func PushBranch(ctx context.Context, dir, remote, branch string) error {
 		return fmt.Errorf("failed to push branch %q to remote %q: %w", branch, remote, err)
 	}
 	return nil
+}
+
+// PushBranchOnly pushes a local branch to the same branch name on a remote
+// without setting upstream tracking, so the branch keeps tracking whatever it
+// tracked before.
+func PushBranchOnly(ctx context.Context, dir, remote, branch string) error {
+	if remote == "" {
+		return fmt.Errorf("empty remote name")
+	}
+	if branch == "" {
+		return fmt.Errorf("empty branch name")
+	}
+	ref := "refs/heads/" + branch
+	if _, err := runGit(ctx, dir, "push", "--", remote, ref+":"+ref); err != nil {
+		return fmt.Errorf("failed to push branch %q to remote %q: %w", branch, remote, err)
+	}
+	return nil
+}
+
+// HasCommits reports whether the current branch has at least one commit.
+func HasCommits(ctx context.Context, dir string) bool {
+	_, err := runGit(ctx, dir, "rev-parse", "--verify", "-q", "HEAD")
+	return err == nil
 }
 
 func remoteFetchAndPushReposMatch(ctx context.Context, dir, remote string) bool {
