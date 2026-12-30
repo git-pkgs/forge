@@ -845,12 +845,12 @@ func TestFindPRForCurrentBranch(t *testing.T) {
 	}
 
 	// The PR number should now be cached
-	cached, err := git.GetPRNumber(ctx, "", "feature")
+	cached, err := git.GetCachedPR(ctx, "", "feature")
 	if err != nil {
-		t.Fatalf("git.GetPRNumber after find: %v", err)
+		t.Fatalf("git.GetCachedPR after find: %v", err)
 	}
-	if cached != 99 {
-		t.Errorf("cached PR = %d, want 99", cached)
+	if cached.Number != 99 {
+		t.Errorf("cached PR = %d, want 99", cached.Number)
 	}
 }
 
@@ -915,12 +915,12 @@ func TestFindPRForCurrentBranch_OpenWinsOverClosed(t *testing.T) {
 	}
 
 	// The open PR should be cached
-	cached, err := git.GetPRNumber(ctx, "", "feature")
+	cached, err := git.GetCachedPR(ctx, "", "feature")
 	if err != nil {
-		t.Fatalf("git.GetPRNumber after find: %v", err)
+		t.Fatalf("git.GetCachedPR after find: %v", err)
 	}
-	if cached != 99 {
-		t.Errorf("cached PR = %d, want 99", cached)
+	if cached.Number != 99 {
+		t.Errorf("cached PR = %d, want 99", cached.Number)
 	}
 }
 
@@ -977,10 +977,10 @@ func TestFindPRForCurrentBranch_ClosedPRNotCached(t *testing.T) {
 		t.Errorf("got %d, want 42 (the closed PR should be returned)", n)
 	}
 
-	// Closed PRs should NOT be cached - GetPRNumber should find nothing
-	_, err = git.GetPRNumber(ctx, "", "feature")
+	// Closed PRs should NOT be cached - GetCachedPR should find nothing
+	_, err = git.GetCachedPR(ctx, "", "feature")
 	if err == nil {
-		t.Error("expected git.GetPRNumber to return error for uncached closed PR, got nil")
+		t.Error("expected git.GetCachedPR to return error for uncached closed PR, got nil")
 	}
 }
 
@@ -1222,5 +1222,27 @@ func TestFindPRForCurrentBranchChecksTheCachedRepository(t *testing.T) {
 				t.Errorf("cached repository = %q, want %q", cached.Repo, tt.wantRepo)
 			}
 		})
+	}
+}
+
+func TestCachedPRIsForComparesTheFetchURL(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	mustGit(t, dir, "init", "-q")
+	mustGit(t, dir, "remote", "add", "origin", "https://github.com/owner/repo.git")
+	// A fork push URL must not change which repository refs/pull/N/head names.
+	mustGit(t, dir, "remote", "set-url", "--push", "origin", "git@github.com:forkowner/repo.git")
+	mustGit(t, dir, "config", "branch.feature.remote", "origin")
+	mustGit(t, dir, "config", "branch.feature.merge", "refs/pull/42/head")
+
+	cached, err := git.GetCachedPR(context.Background(), "", "feature")
+	if err != nil {
+		t.Fatalf("GetCachedPR: %v", err)
+	}
+	if !cachedPRIsFor(context.Background(), cached, "github.com", "owner", "repo") {
+		t.Error("a refs/pull entry for origin was rejected for the repository origin fetches from")
+	}
+	if cachedPRIsFor(context.Background(), cached, "github.com", "forkowner", "repo") {
+		t.Error("a refs/pull entry was accepted for the push URL's repository")
 	}
 }

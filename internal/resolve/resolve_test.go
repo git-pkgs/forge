@@ -882,6 +882,41 @@ func TestPushRemoteRepo(t *testing.T) {
 	}
 }
 
+func TestFetchRemoteRepoIgnoresThePushURL(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+
+	dir := t.TempDir()
+	t.Chdir(dir)
+	mustGit(t, "init", "-q")
+	mustGit(t, "remote", "add", "origin", "https://github.com/mainowner/project.git")
+	mustGit(t, "remote", "set-url", "--push", "origin", "git@github.com:forkowner/project.git")
+
+	domain, owner, repo, err := FetchRemoteRepo(context.Background(), "origin")
+	if err != nil {
+		t.Fatalf("FetchRemoteRepo: %v", err)
+	}
+	if domain != "github.com" || owner != "mainowner" || repo != "project" {
+		t.Fatalf("FetchRemoteRepo = %q, %q, %q, want github.com, mainowner, project", domain, owner, repo)
+	}
+}
+
+func TestFetchRemoteRepoRejectsLocalPath(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+
+	dir := t.TempDir()
+	t.Chdir(dir)
+	mustGit(t, "init", "-q")
+	mustGit(t, "remote", "add", "origin", filepath.Join(t.TempDir(), "remote.git"))
+
+	if _, _, _, err := FetchRemoteRepo(context.Background(), "origin"); err == nil {
+		t.Fatal("expected local-path remote to be rejected")
+	}
+}
+
 func TestPushRemoteRepoRejectsLocalPath(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")

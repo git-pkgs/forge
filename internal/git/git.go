@@ -99,10 +99,10 @@ func SetPRNumber(ctx context.Context, dir, branch string, number int, repo strin
 	if number <= 0 {
 		return fmt.Errorf("invalid pull request number %d", number)
 	}
-	// The number and its repository are two config keys, so a failure between
-	// the writes must not leave the new number next to the old repository.
-	// Drop the old scope first: a half-finished update then reads as an entry
-	// with no repository, which callers do not trust.
+	if repo == "" {
+		return fmt.Errorf("empty repository for pull request %d", number)
+	}
+	// Unset the old repository first so a failed write leaves an untrusted entry.
 	repoKey := branchConfigKey(branch, forgePRRepoKey)
 	if _, err := getLocalConfig(ctx, dir, repoKey); err == nil {
 		if _, err := runGit(ctx, dir, "config", "--local", "--unset", repoKey); err != nil {
@@ -111,9 +111,6 @@ func SetPRNumber(ctx context.Context, dir, branch string, number int, repo strin
 	}
 	if _, err := runGit(ctx, dir, "config", "--local", branchConfigKey(branch, forgePRKey), strconv.Itoa(number)); err != nil {
 		return err
-	}
-	if repo == "" {
-		return nil
 	}
 	_, err := runGit(ctx, dir, "config", "--local", repoKey, repo)
 	return err
@@ -163,16 +160,6 @@ func GetCachedPR(ctx context.Context, dir, branch string) (CachedPR, error) {
 	}
 	remote, _ := getLocalConfig(ctx, dir, branchConfigKey(branch, "remote"))
 	return CachedPR{Number: n, Remote: remote}, nil
-}
-
-// GetPRNumber returns the cached pull request number for a branch, without
-// checking which repository it was cached for. Prefer GetCachedPR.
-func GetPRNumber(ctx context.Context, dir, branch string) (int, error) {
-	c, err := GetCachedPR(ctx, dir, branch)
-	if err != nil {
-		return 0, err
-	}
-	return c.Number, nil
 }
 
 // CurrentBranch returns the current local branch name.

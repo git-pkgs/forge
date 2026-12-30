@@ -420,6 +420,16 @@ func PushRemoteRepo(ctx context.Context, name string) (domain, owner, repo strin
 	return mapSSHHost(domain), owner, repo, nil
 }
 
+// FetchRemoteRepo returns the forge domain, owner, and repository a remote
+// fetches from, ignoring any separate push URL.
+func FetchRemoteRepo(_ context.Context, name string) (domain, owner, repo string, err error) {
+	rawURL, err := gitRemoteURL(name)
+	if err != nil {
+		return "", "", "", remoteReadError(name, err)
+	}
+	return parseRemoteURL(name, rawURL)
+}
+
 // OwnerForBranch returns the repository owner for the remote that the given
 // branch tracks. This is useful for determining which fork a branch was pushed
 // to when creating pull requests.

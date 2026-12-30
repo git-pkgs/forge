@@ -1041,7 +1041,7 @@ func cachedPRIsFor(ctx context.Context, cached git.CachedPR, domain, owner, repo
 	case cached.Remote != "":
 		// A gh refs/pull ref names no repository, so use the one the branch's
 		// remote points at.
-		d, o, r, err := resolve.PushRemoteRepo(ctx, cached.Remote)
+		d, o, r, err := resolve.FetchRemoteRepo(ctx, cached.Remote)
 		return err == nil && prRepoKey(d, o, r) == want
 	}
 	return false
@@ -1056,10 +1056,7 @@ func findPRForCurrentBranch(ctx context.Context, f forges.Forge, domain, owner, 
 		return 0, fmt.Errorf("not on a branch (detached HEAD state)")
 	}
 
-	// Check cache first (set by 'pr checkout'), but only reuse a number that
-	// belongs to the repository being asked about. PR numbers repeat across
-	// repositories, so a number cached for another remote would show an
-	// unrelated PR.
+	// Reuse the cached number only when it was cached for this repository.
 	if cached, err := git.GetCachedPR(ctx, "", localBranch); err == nil && cachedPRIsFor(ctx, cached, domain, owner, repo) {
 		return cached.Number, nil
 	}
