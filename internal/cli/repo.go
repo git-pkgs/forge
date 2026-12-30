@@ -761,47 +761,60 @@ var cloneValueFlags = map[string]bool{
 	"--bundle-uri": true, "--ref-format": true, "--revision": true,
 }
 
-// cloneOriginFlag returns the remote name given to git with -o or --origin (or
-// an unambiguous abbreviation such as --orig), and whether there was one.
+// cloneOriginFlag returns the remote name git clone would use from -o or
+// --origin (or an abbreviation such as --o), and whether there was one. Git
+// uses the last one given.
 func cloneOriginFlag(gitFlags []string) (string, bool) {
+	var (
+		last  string
+		found bool
+	)
 	for i := 0; i < len(gitFlags); i++ {
 		f := gitFlags[i]
 		switch {
 		case f == "--":
-			return "", false
-		case f == "-o":
-			if i+1 < len(gitFlags) {
-				return gitFlags[i+1], true
-			}
-			return "", false
-		case strings.HasPrefix(f, "-o") && !strings.HasPrefix(f, "--"):
-			return f[len("-o"):], true
+			return last, found
 		case strings.HasPrefix(f, "--"):
 			name, value, hasValue := strings.Cut(f, "=")
-			if len(name) >= len("--or") && strings.HasPrefix("--origin", name) {
-				if hasValue {
-					return value, true
+			if len(name) >= len("--o") && strings.HasPrefix("--origin", name) {
+				if !hasValue {
+					if i+1 >= len(gitFlags) {
+						return last, found
+					}
+					i++
+					value = gitFlags[i]
 				}
-				if i+1 < len(gitFlags) {
-					return gitFlags[i+1], true
-				}
-				return "", false
-			}
-			if !hasValue && cloneValueFlags[name] {
+				last, found = value, true
+			} else if !hasValue && cloneValueFlags[name] {
 				i++
 			}
-		case cloneValueFlags[f]:
-			i++
+		case strings.HasPrefix(f, "-") && len(f) > 1:
+			// A cluster of short flags: -o and the flags that take a value
+			// consume the rest of the argument, or the next one if nothing follows.
+			for j := 1; j < len(f); j++ {
+				letter := "-" + string(f[j])
+				if f[j] != 'o' && !cloneValueFlags[letter] {
+					continue
+				}
+				value := f[j+1:]
+				if value == "" {
+					if i+1 >= len(gitFlags) {
+						return last, found
+					}
+					i++
+					value = gitFlags[i]
+				}
+				if f[j] == 'o' {
+					last, found = value, true
+				}
+				break
+			}
 		}
 	}
-	return "", false
+	return last, found
 }
 
-// cloneRemoteFlags returns the git flags for a clone with --remote-name
-// applied. The name is passed as --origin=NAME so a value that looks like an
-// option stays bound to the flag. The same name given through the git flags
-// too is fine; a different one is an error, since git would silently use the
-// later of the two.
+// cloneRemoteFlags passes the name as --origin=NAME so git reads an option-like value as the remote name.
 func cloneRemoteFlags(name string, nameSet bool, gitFlags []string) ([]string, error) {
 	if !nameSet {
 		return gitFlags, nil
