@@ -84,13 +84,16 @@ func copyRelease(ctx context.Context, from, to releaseRepo, tag string) (*releas
 	if err == nil && src.Draft {
 		// A draft can't be looked up by tag, so a retry would create a second copy.
 		err = fmt.Errorf("release %s is a draft, publish it before copying it", tag)
+	} else if err == nil && src.TagName != tag {
+		// Get falls back to the release ID, so a numeric tag can return an unrelated release.
+		err = fmt.Errorf("release %s not found, pass its tag name", tag)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("source: %w", notSupported(err, "releases"))
 	}
 	result := &releaseCopy{Assets: []assetCopy{}}
 	result.Release, err = to.forge.Releases().Get(ctx, to.owner, to.repo, src.TagName)
-	// Get falls back to the release ID, so a numeric tag can return an unrelated release.
+	// The same ID fallback applies on the destination.
 	if errors.Is(err, forges.ErrNotFound) || (err == nil && result.Release.TagName != src.TagName) {
 		var tags []forges.Tag
 		tags, err = to.forge.Repos().ListTags(ctx, to.owner, to.repo)
@@ -145,7 +148,11 @@ func transferAsset(ctx context.Context, from, to releaseRepo, tag string, asset 
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	if _, err = io.Copy(f, rc); err == nil {
+	n, err := io.Copy(f, rc)
+	if err == nil && asset.Size != 0 && n != int64(asset.Size) {
+		err = fmt.Errorf("got %d of %d bytes", n, asset.Size)
+	}
+	if err == nil {
 		_, err = f.Seek(0, io.SeekStart)
 	}
 	if err != nil {

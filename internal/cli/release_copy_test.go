@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -56,7 +57,7 @@ func TestCopyRelease(t *testing.T) {
 	const created = "create v1 One Notes true"
 
 	tests := []struct {
-		name                         string
+		name, tag                    string
 		edit                         func(src *forges.Release)
 		dst                          *forges.Release
 		wantAssets, wantLog, wantErr string
@@ -68,7 +69,10 @@ func TestCopyRelease(t *testing.T) {
 		{name: "failed asset and no title", edit: func(r *forges.Release) { r.Title, r.Assets = "", []forges.ReleaseAsset{{Name: "x"}, b} },
 			wantAssets: "[{x failed download: downloading release assets is not supported by this forge} {b copied }]",
 			wantLog:    "create v1 v1 Notes true,upload v1 b body2", wantErr: "1 of 2"},
-		{name: "tag not pushed", edit: func(r *forges.Release) { r.TagName = "v2" }, wantErr: "push it first"},
+		{name: "short download", edit: func(r *forges.Release) { r.Assets = []forges.ReleaseAsset{{ID: 1, Name: "a", Size: 9}} },
+			wantAssets: "[{a failed download: got 5 of 9 bytes}]", wantLog: created, wantErr: "1 of 1"},
+		{name: "source ID fallback found another release", edit: func(r *forges.Release) { r.TagName = "v0" }, wantErr: "pass its tag name"},
+		{name: "tag not pushed", tag: "v2", edit: func(r *forges.Release) { r.TagName = "v2" }, wantErr: "push it first"},
 		{name: "draft", edit: func(r *forges.Release) { r.Draft = true }, wantErr: "draft"},
 	}
 	for _, tt := range tests {
@@ -80,7 +84,7 @@ func TestCopyRelease(t *testing.T) {
 			dst := &copyReleaseService{release: tt.dst}
 			result, err := copyRelease(context.Background(),
 				releaseRepo{forge: &mockForge{releaseService: &copyReleaseService{release: &src}}},
-				releaseRepo{forge: &mockForge{releaseService: dst, repoService: tagRepoService{}}}, "v1")
+				releaseRepo{forge: &mockForge{releaseService: dst, repoService: tagRepoService{}}}, cmp.Or(tt.tag, "v1"))
 			if err == nil {
 				if got := fmt.Sprint(result.Assets); got != tt.wantAssets {
 					t.Errorf("assets = %s, want %s", got, tt.wantAssets)
