@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	forge "github.com/git-pkgs/forge"
@@ -84,4 +85,55 @@ func TestGiteaListPRsAppliesHeadFilter(t *testing.T) {
 	assertPRNumbers(t, "octocat:feature", []int{1}, listPRNumbers(t, f, "octocat:feature"))
 	assertPRNumbers(t, "stranger:feature", []int{}, listPRNumbers(t, f, "stranger:feature"))
 	assertPRNumbers(t, "other", []int{3}, listPRNumbers(t, f, "other"))
+}
+
+func TestGiteaCreatePRSendsAllOptions(t *testing.T) {
+	var created, requested map[string]any
+	reviewStatus := http.StatusCreated
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/repos/octocat/hello-world/milestones/v1", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": 5, "title": "v1"})
+	})
+	mux.HandleFunc("POST /api/v1/repos/octocat/hello-world/pulls", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&created)
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{"number": 7, "html_url": "https://example.com/pulls/7"})
+	})
+	mux.HandleFunc("POST /api/v1/repos/octocat/hello-world/pulls/7/requested_reviewers", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&requested)
+		w.WriteHeader(reviewStatus)
+		_, _ = w.Write([]byte("[]"))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	prs := New(srv.URL, "", nil).PullRequests()
+	opts := forge.CreatePROpts{Title: "Add it", Head: "feature", Base: "main", Draft: true, Milestone: "v1", Reviewers: []string{"alice"}}
+	if _, err := prs.Create(context.Background(), "octocat", "hello-world", opts); err != nil {
+		t.Fatal(err)
+	}
+	if created["title"] != "WIP: Add it" || created["milestone"] != float64(5) {
+		t.Errorf("unexpected create request: %v", created)
+	}
+	if got, ok := requested["reviewers"].([]any); !ok || len(got) != 1 || got[0] != "alice" {
+		t.Errorf("unexpected reviewer request: %v", requested)
+	}
+
+	// The pull request exists by now, so the error has to say where.
+	reviewStatus = http.StatusUnprocessableEntity
+	_, err := prs.Create(context.Background(), "octocat", "hello-world", opts)
+	if err == nil || !strings.Contains(err.Error(), "created https://example.com/pulls/7 but failed to add reviewers") {
+		t.Errorf("want an error naming the created pull request, got %v", err)
+	}
+}
+
+func TestDraftTitle(t *testing.T) {
+	for title, want := range map[string]string{
+		"Add it":       "WIP: Add it",
+		"wip: Add it":  "wip: Add it",
+		"[WIP] Add it": "[WIP] Add it",
+		"WIPE disks":   "WIP: WIPE disks",
+	} {
+		assertEqual(t, title, want, draftTitle(title))
+	}
 }
