@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -22,6 +23,11 @@ var (
 	flagOutput    string
 	flagRemote    string
 	flagReadOnly  bool
+
+	// followGitPushRemote is true when follow-branch-remote is on and no remote was
+	// chosen with --remote or the remote setting, so pushes follow Git's own
+	// push remote settings.
+	followGitPushRemote bool
 )
 
 var rootCmd = &cobra.Command{
@@ -38,12 +44,11 @@ var rootCmd = &cobra.Command{
 		}
 
 		remote := ""
-		if cfg != nil && cfg.Default.Remote != "" {
-			remote = cfg.Default.Remote
-		}
-		if cmd.Flags().Changed("remote") && flagRemote != "" {
+		if cmd.Flags().Changed("remote") {
 			remote = flagRemote
 		}
+		followGitPushRemote = cfg != nil && cfg.Default.FollowBranchRemote && cfg.Default.Remote == "" && remote == ""
+		remote = initialRemoteName(cmd.Context(), "", cfg, remote)
 		if remote == "" {
 			resolve.UseDefaultRemote()
 		} else {
@@ -63,6 +68,47 @@ var rootCmd = &cobra.Command{
 		resolve.SetReadOnly(readOnly)
 		return nil
 	},
+}
+
+// initialRemoteName picks the git remote used when -R is not given. An explicit
+// --remote wins, then the configured default remote, then, only when
+// follow-branch-remote is on, the remote the current branch tracks. An empty
+// result means the usual default (origin).
+func initialRemoteName(ctx context.Context, dir string, cfg *config.Config, flagRemote string) string {
+	if flagRemote != "" {
+		return flagRemote
+	}
+	if cfg == nil {
+		return ""
+	}
+	if cfg.Default.Remote != "" {
+		return cfg.Default.Remote
+	}
+	if !cfg.Default.FollowBranchRemote {
+		return ""
+	}
+	branch, err := git.CurrentBranch(ctx, dir)
+	if err != nil || branch == "" {
+		return ""
+	}
+	return git.TrackingRemote(ctx, dir, branch)
+}
+
+// choosePushRemote returns the remote to push branch to. With follow set it
+// follows Git's push remote settings and falls back to the selected remote when
+// Git has none. The pull request target is resolved separately.
+func choosePushRemote(ctx context.Context, dir, branch string, follow bool, selected string) string {
+	if !follow {
+		return selected
+	}
+	if r := git.PushRemoteFor(ctx, dir, branch); r != "" {
+		return r
+	}
+	return selected
+}
+
+func pushRemote(ctx context.Context, branch string) string {
+	return choosePushRemote(ctx, "", branch, followGitPushRemote, resolve.RemoteName())
 }
 
 func Execute() error {

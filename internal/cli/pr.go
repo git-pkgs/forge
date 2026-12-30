@@ -354,7 +354,7 @@ func prCreateCmd() *cobra.Command {
 				if err := validatePushRemote(cmd.Context(), domain, owner, repoName, headOwner, localBranch, supportsQualifiedHeads); err != nil {
 					return err
 				}
-				if err := git.PushBranch(cmd.Context(), "", resolve.RemoteName(), localBranch); err != nil {
+				if err := git.PushBranch(cmd.Context(), "", pushRemote(cmd.Context(), localBranch), localBranch); err != nil {
 					return fmt.Errorf("pushing head branch: %w", err)
 				}
 				// Skip forks: the poll probes the target repo, where a fork-pushed branch never appears.
@@ -510,7 +510,7 @@ func splitPRHead(head string) (owner, branch string, err error) {
 }
 
 func validatePushRemote(ctx context.Context, domain, owner, repo, headOwner, branch string, supportsQualifiedHeads bool) error {
-	remote := resolve.RemoteName()
+	remote := pushRemote(ctx, branch)
 	pushDomain, pushOwner, pushRepo, err := resolve.PushRemoteRepo(ctx, remote)
 	if err != nil {
 		// Local-path remotes cannot be mapped to a forge repository, but Git can
