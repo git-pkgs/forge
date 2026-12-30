@@ -464,9 +464,12 @@ func mustGit(t *testing.T, dir string, args ...string) {
 func TestTrackingRemote(t *testing.T) {
 	isolateGlobalGitConfig(t)
 	dir := initGitRepo(t)
+	mustGit(t, dir, "remote", "add", "fork", "https://example.com/fork/repo.git")
 	mustGit(t, dir, "config", "branch.feature.remote", "fork")
 	mustGit(t, dir, "config", "branch.feature.merge", "refs/heads/feature")
 	mustGit(t, dir, "config", "branch.local.remote", ".")
+	mustGit(t, dir, "config", "branch.url.remote", "https://example.com/other/repo.git")
+	mustGit(t, dir, "config", "branch.stale.remote", "gone")
 
 	tests := []struct {
 		name   string
@@ -476,6 +479,8 @@ func TestTrackingRemote(t *testing.T) {
 		{"tracked branch", "feature", "fork"},
 		{"branch without tracking", "other", ""},
 		{"branch tracking the local repo", "local", ""},
+		{"branch tracking a URL", "url", ""},
+		{"branch tracking a remote that no longer exists", "stale", ""},
 		{"empty branch name", "", ""},
 	}
 	for _, tt := range tests {
@@ -521,6 +526,18 @@ func TestPushRemoteFor(t *testing.T) {
 			want:   "mine",
 		},
 		{
+			name:   "a URL as pushRemote is not a remote name",
+			config: [][]string{{"branch.feature.pushRemote", "https://example.com/x/repo.git"}, {"remote.pushDefault", "mine"}},
+			branch: "feature",
+			want:   "mine",
+		},
+		{
+			name:   "a URL as remote.pushDefault is skipped",
+			config: [][]string{{"remote.pushDefault", "https://example.com/x/repo.git"}, {"branch.feature.remote", "upstream"}},
+			branch: "feature",
+			want:   "upstream",
+		},
+		{
 			name:   "nothing configured",
 			branch: "feature",
 			want:   "",
@@ -529,6 +546,9 @@ func TestPushRemoteFor(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := initGitRepo(t)
+			for _, name := range []string{"fork", "mine", "upstream"} {
+				mustGit(t, dir, "remote", "add", name, "https://example.com/"+name+"/repo.git")
+			}
 			for _, kv := range tt.config {
 				mustGit(t, dir, "config", kv[0], kv[1])
 			}
@@ -536,5 +556,42 @@ func TestPushRemoteFor(t *testing.T) {
 				t.Errorf("PushRemoteFor(%q) = %q, want %q", tt.branch, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestPushBranchKeepsTrackingOnDifferentRemote(t *testing.T) {
+	dir := initGitRepo(t)
+	upstreamDir := filepath.Join(t.TempDir(), "upstream.git")
+	forkDir := filepath.Join(t.TempDir(), "fork.git")
+	mustGit(t, "", "init", "--bare", "-q", upstreamDir)
+	mustGit(t, "", "init", "--bare", "-q", forkDir)
+	mustGit(t, dir, "config", "user.name", "Test")
+	mustGit(t, dir, "config", "user.email", "test@example.com")
+	if err := os.WriteFile(filepath.Join(dir, "README"), []byte("test\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, dir, "add", "README")
+	mustGit(t, dir, "commit", "-q", "-m", "initial commit")
+	mustGit(t, dir, "branch", "-M", "main")
+	mustGit(t, dir, "remote", "add", "upstream", upstreamDir)
+	mustGit(t, dir, "remote", "add", "fork", forkDir)
+	mustGit(t, dir, "push", "upstream", "main")
+	mustGit(t, dir, "checkout", "-q", "-b", "feature")
+	mustGit(t, dir, "config", "branch.feature.remote", "upstream")
+	mustGit(t, dir, "config", "branch.feature.merge", "refs/heads/main")
+
+	if err := PushBranch(context.Background(), dir, "fork", "feature"); err != nil {
+		t.Fatalf("PushBranch: %v", err)
+	}
+
+	got, err := runGit(context.Background(), dir, "config", "--get", "branch.feature.remote")
+	if err != nil {
+		t.Fatalf("reading tracking remote: %v", err)
+	}
+	if got != "upstream" {
+		t.Fatalf("tracking remote = %q, want it to stay %q", got, "upstream")
+	}
+	if _, err := runGit(context.Background(), "", "--git-dir", forkDir, "rev-parse", "refs/heads/feature"); err != nil {
+		t.Fatalf("branch was not pushed to the fork: %v", err)
 	}
 }

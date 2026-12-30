@@ -25,6 +25,9 @@ func gitRepoWithBranch(t *testing.T, branch string, kv ...string) string {
 		}
 	}
 	run("init", "-q", "-b", branch)
+	for _, name := range []string{"fork", "mine", "upstream"} {
+		run("remote", "add", name, "https://example.com/"+name+"/repo.git")
+	}
 	for i := 0; i+1 < len(kv); i += 2 {
 		run("config", kv[i], kv[i+1])
 	}
@@ -46,6 +49,7 @@ func TestInitialRemoteName(t *testing.T) {
 		{"opt-in follows the tracking remote", follow, "", []string{"branch.feature.remote", "fork"}, "fork"},
 		{"opt-in without tracking falls back to the usual default", follow, "", nil, ""},
 		{"opt-in ignores a branch tracking the local repo", follow, "", []string{"branch.feature.remote", "."}, ""},
+		{"opt-in ignores a branch tracking a URL", follow, "", []string{"branch.feature.remote", "https://example.com/x/repo.git"}, ""},
 		{"explicit --remote wins over the tracking remote", follow, "upstream", []string{"branch.feature.remote", "fork"}, "upstream"},
 		{"configured default remote wins over the tracking remote", followWithDefault, "", []string{"branch.feature.remote", "fork"}, "devrepo"},
 		{"without the opt-in the tracking remote is ignored", noFollow, "", []string{"branch.feature.remote", "fork"}, ""},
