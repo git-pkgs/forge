@@ -223,11 +223,13 @@ func branchConfigKey(branch, name string) string {
 // GlobalConfigValues returns every value set for key in the user's global git
 // config, in order. It returns none when the key is not set.
 func GlobalConfigValues(ctx context.Context, key string) []string {
-	out, err := runGit(ctx, "", "config", "--global", "--get-all", key)
-	if err != nil || out == "" {
+	// Not runGit: it trims the output, and a leading empty value (which resets a
+	// helper list) must stay.
+	out, err := exec.CommandContext(ctx, "git", "config", "--global", "--get-all", key).Output()
+	if err != nil {
 		return nil
 	}
-	return strings.Split(out, "\n")
+	return strings.Split(strings.TrimSuffix(strings.ReplaceAll(string(out), "\r\n", "\n"), "\n"), "\n")
 }
 
 // AddGlobalConfig adds a value for key to the user's global git config,

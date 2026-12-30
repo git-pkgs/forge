@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	forges "github.com/git-pkgs/forge"
 	"github.com/git-pkgs/forge/internal/config"
 	"github.com/git-pkgs/forge/internal/git"
 	"github.com/spf13/cobra"
@@ -18,9 +19,13 @@ const (
 	// is looked up on PATH, so it keeps working after forge is upgraded or moved.
 	gitHelperCommand = "!forge auth git-credential"
 
-	// gitCredentialUsername is sent when the URL names no user. Forges accept
-	// any non-empty name next to a token; this is the one GitHub documents.
+	// gitCredentialUsername is sent when the URL names no user. Most forges
+	// accept any non-empty name next to a token; this is the one GitHub documents.
 	gitCredentialUsername = "x-access-token"
+
+	// bitbucketCredentialUsername is the fixed name Bitbucket Cloud documents
+	// for both access tokens and API tokens.
+	bitbucketCredentialUsername = "x-token-auth"
 )
 
 // gitCredential is what the credential helper answers a "get" request with.
@@ -86,12 +91,9 @@ func parseCredentialRequest(r io.Reader) map[string]string {
 	return req
 }
 
-// credentialFor returns the credential to answer a Git "get" request with, or
-// nil when forge should stay silent so Git moves on to its next helper. The
-// host comes only from Git's request, never from the current checkout, because
-// Git also asks about submodules and other URLs. Only a token stored in the
-// user config for that exact host is used, never an environment token such as
-// FORGE_TOKEN, which applies to every host.
+// credentialFor answers a Git "get" request, or returns nil so Git moves on to
+// its next helper. The host comes from Git's request, and tokens come from the
+// user config alone because FORGE_TOKEN applies to every host.
 func credentialFor(cfg *config.Config, req map[string]string) (*gitCredential, error) {
 	if req["protocol"] != "https" || req["host"] == "" {
 		return nil, nil
@@ -111,11 +113,36 @@ func credentialFor(cfg *config.Config, req map[string]string) (*gitCredential, e
 		return nil, nil
 	}
 
-	username := req["username"]
-	if username == "" {
-		username = gitCredentialUsername
+	username, password, ok := credentialIdentity(section.UserType, token, req["username"])
+	if !ok {
+		return nil, nil
 	}
-	return &gitCredential{Username: username, Password: token}, nil
+	return &gitCredential{Username: username, Password: password}, nil
+}
+
+// credentialIdentity returns the username and password Git is given for a
+// stored token, by the forge type in the user config (a project file's type is
+// not trusted). requested is a username Git already has from the URL. It
+// reports false when the token cannot be used for this request.
+func credentialIdentity(forgeType, token, requested string) (username, password string, ok bool) {
+	switch forges.ForgeType(strings.ToLower(forgeType)) {
+	case forges.Gerrit:
+		// Gerrit tokens are stored as user:password and used for basic auth.
+		user, pass, found := strings.Cut(token, ":")
+		if !found || user == "" || pass == "" || (requested != "" && requested != user) {
+			return "", "", false
+		}
+		return user, pass, true
+	case forges.Bitbucket:
+		if requested == "" {
+			requested = bitbucketCredentialUsername
+		}
+		return requested, token, true
+	}
+	if requested == "" {
+		requested = gitCredentialUsername
+	}
+	return requested, token, true
 }
 
 var setupGitHostPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?$`)
@@ -145,8 +172,9 @@ token-cmd in the user config, so 'git push' and 'forge pr create --push' need no
 second login.
 
 The helper is added to the global Git config for those hosts only
-(credential.https://HOST.helper), after any helper already set, so how Git
-authenticates elsewhere does not change. Running it again adds nothing new.`,
+(credential.https://HOST.helper), after an empty entry that resets the helpers
+listed before it, so Git does not copy the token into a keychain or a plaintext
+credential store. Other hosts are unchanged. Running it again adds nothing new.`,
 		Example: `  forge auth setup-git
   forge auth setup-git --domain github.com`,
 		Args: cobra.NoArgs,
@@ -173,12 +201,16 @@ authenticates elsewhere does not change. Running it again adds nothing new.`,
 
 			for _, host := range hosts {
 				key := "credential.https://" + host + ".helper"
-				if slices.Contains(git.GlobalConfigValues(cmd.Context(), key), gitHelperCommand) {
+				if values := git.GlobalConfigValues(cmd.Context(), key); len(values) >= 2 && values[len(values)-2] == "" && values[len(values)-1] == gitHelperCommand {
 					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s: already set up\n", host)
 					continue
 				}
-				if err := git.AddGlobalConfig(cmd.Context(), key, gitHelperCommand); err != nil {
-					return fmt.Errorf("%s: %w", host, err)
+				// The empty value resets the helper list, so forge is the only
+				// helper for this host and Git never passes the token on to others.
+				for _, value := range []string{"", gitHelperCommand} {
+					if err := git.AddGlobalConfig(cmd.Context(), key, value); err != nil {
+						return fmt.Errorf("%s: %w", host, err)
+					}
 				}
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s: git will use forge for HTTPS\n", host)
 			}

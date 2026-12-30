@@ -436,6 +436,22 @@ func TestGetPRNumberRejectsNonPRMergeRef(t *testing.T) {
 	}
 }
 
+func TestGlobalConfigValuesKeepsEmptyValues(t *testing.T) {
+	isolateGlobalGitConfig(t)
+	ctx := context.Background()
+	for _, v := range []string{"", "!forge auth git-credential"} {
+		if err := AddGlobalConfig(ctx, "credential.https://example.com.helper", v); err != nil {
+			t.Fatalf("AddGlobalConfig(%q): %v", v, err)
+		}
+	}
+
+	got := GlobalConfigValues(ctx, "credential.https://example.com.helper")
+	want := []string{"", "!forge auth git-credential"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("GlobalConfigValues = %q, want %q (the leading empty value is the reset)", got, want)
+	}
+}
+
 func initGitRepo(t *testing.T) string {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
