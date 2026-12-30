@@ -1294,9 +1294,9 @@ func TestRepoResolvesRadicleRemote(t *testing.T) {
 		},
 		{
 			name:    "rad remote that is not rad:// is not used",
-			remotes: map[string]string{"rad": "https://github.com/owner/repo.git"},
+			remotes: map[string]string{"rad": "https://github.com/owner/repo.git", "mirror": "https://github.com/owner/other.git"},
 			host:    "seed.radicle.dev",
-			wantErr: `reading remote "origin"`,
+			wantErr: "several remotes",
 		},
 		{
 			name:    "no fallback when origin is chosen explicitly",
@@ -1431,6 +1431,101 @@ func TestDomainIgnoresRadicleRemotes(t *testing.T) {
 
 			if got := Domain(""); got != "github.com" {
 				t.Errorf("Domain(\"\") = %q, want the github.com default", got)
+			}
+		})
+	}
+}
+
+func TestRemoteURLUsesTheOnlyRemoteWhenOriginIsMissing(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+
+	tests := []struct {
+		name     string
+		remotes  []string
+		urls     []string
+		remote   string
+		wantName string
+		wantURL  string
+		wantErr  string
+	}{
+		{
+			name:     "sole remote with another name",
+			remotes:  []string{"upstream"},
+			urls:     []string{"git@github.com:owner/repo.git"},
+			wantName: "upstream",
+			wantURL:  "git@github.com:owner/repo.git",
+		},
+		{
+			name:     "origin still wins over other remotes",
+			remotes:  []string{"origin", "upstream"},
+			urls:     []string{"git@github.com:owner/repo.git", "git@github.com:other/repo.git"},
+			wantName: "origin",
+			wantURL:  "git@github.com:owner/repo.git",
+		},
+		{
+			name:     "rad remote still wins when it is the only remote",
+			remotes:  []string{"rad"},
+			urls:     []string{"rad://z3gqcJUoA1n9HaHKufZs5FCSGazv5"},
+			wantName: "rad",
+			wantURL:  "rad://z3gqcJUoA1n9HaHKufZs5FCSGazv5",
+		},
+		{
+			name:     "rad remote is preferred over a second ordinary remote",
+			remotes:  []string{"rad", "upstream"},
+			urls:     []string{"rad://z3gqcJUoA1n9HaHKufZs5FCSGazv5", "git@github.com:owner/repo.git"},
+			wantName: "rad",
+			wantURL:  "rad://z3gqcJUoA1n9HaHKufZs5FCSGazv5",
+		},
+		{
+			name:     "a remote name with a non-breaking space is one remote",
+			remotes:  []string{"up\u00a0stream"},
+			urls:     []string{"git@github.com:owner/repo.git"},
+			wantName: "up\u00a0stream",
+			wantURL:  "git@github.com:owner/repo.git",
+		},
+		{
+			name:    "several ordinary remotes need an explicit choice",
+			remotes: []string{"upstream", "mirror"},
+			urls:    []string{"git@github.com:owner/repo.git", "git@github.com:other/repo.git"},
+			wantErr: "several remotes",
+		},
+		{
+			name:    "no remotes keeps the origin error",
+			wantErr: `reading remote "origin"`,
+		},
+		{
+			name:    "a chosen origin is not replaced by the only remote",
+			remotes: []string{"upstream"},
+			urls:    []string{"git@github.com:owner/repo.git"},
+			remote:  "origin",
+			wantErr: `reading remote "origin"`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			isolateGitConfig(t)
+			restoreRemote(t)
+			UseDefaultRemote()
+			SetRemote(tt.remote)
+
+			mustGit(t, "init", "-q")
+			for i, name := range tt.remotes {
+				mustGit(t, "remote", "add", name, tt.urls[i])
+			}
+
+			name, got, err := remoteURL()
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("remoteURL() error = %v, want it to contain %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil || name != tt.wantName || got != tt.wantURL {
+				t.Fatalf("remoteURL() = %q, %q, %v, want %q, %q", name, got, err, tt.wantName, tt.wantURL)
 			}
 		})
 	}
