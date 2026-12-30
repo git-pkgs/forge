@@ -3,6 +3,8 @@ package gitea
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"strconv"
 	"strings"
 
 	forge "github.com/git-pkgs/forge"
@@ -12,12 +14,13 @@ import (
 
 type giteaPRService struct {
 	client *gitea.Client
+	forge  *giteaForge
 }
 
 func (*giteaPRService) SupportsQualifiedPRHeads() bool { return true }
 
 func (f *giteaForge) PullRequests() forge.PullRequestService {
-	return &giteaPRService{client: f.client}
+	return &giteaPRService{client: f.client, forge: f}
 }
 
 func derefInt(p *int) int {
@@ -325,11 +328,8 @@ func (s *giteaPRService) Merge(ctx context.Context, owner, repo string, number i
 		gOpts.DeleteBranchAfterMerge = gitea.OptionalBool(true)
 	}
 
-	_, resp, err := s.client.MergePullRequest(owner, repo, int64(number), gOpts)
-	if err != nil {
-		return wrapErr("merge pull request", resp, err)
-	}
-	return nil
+	return s.forge.send(ctx, "merge pull request", http.MethodPost, gOpts,
+		"repos", owner, repo, "pulls", strconv.Itoa(number), "merge")
 }
 
 func (s *giteaPRService) Diff(ctx context.Context, owner, repo string, number int) (string, error) {
