@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -29,6 +30,9 @@ type DefaultSection struct {
 	ForgeType   string // default forge type
 	GitProtocol string // https or ssh
 	Remote      string // default git remote name
+	// FollowBranchRemote selects the current branch's tracking remote when no
+	// remote is chosen with --remote or the remote setting.
+	FollowBranchRemote bool
 }
 
 type DomainSection struct {
@@ -205,6 +209,13 @@ func loadFile(cfg *Config, path string, userConfig bool) error {
 		}
 		if v, ok := def["remote"]; ok {
 			cfg.Default.Remote = v
+		}
+		if v, ok := def["follow-branch-remote"]; ok {
+			b, err := strconv.ParseBool(v)
+			if err != nil {
+				return fmt.Errorf("%s: [default] follow-branch-remote: use true or false, got %q", path, v)
+			}
+			cfg.Default.FollowBranchRemote = b
 		}
 		if v, ok := def["git_protocol"]; ok {
 			p, err := parseGitProtocol(v)

@@ -924,3 +924,33 @@ ssh_host = lower.example.com
 		}
 	}
 }
+
+func TestLoadFileReadsFollowBranchRemote(t *testing.T) {
+	tests := []struct {
+		name    string
+		body    string
+		want    bool
+		wantErr bool
+	}{
+		{"unset", "[default]\nremote = fork\n", false, false},
+		{"true", "[default]\nfollow-branch-remote = true\n", true, false},
+		{"false", "[default]\nfollow-branch-remote = false\n", false, false},
+		{"invalid value", "[default]\nfollow-branch-remote = sometimes\n", false, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config")
+			if err := os.WriteFile(path, []byte(tt.body), 0600); err != nil {
+				t.Fatal(err)
+			}
+			cfg := &Config{Domains: make(map[string]DomainSection)}
+			err := loadFile(cfg, path, true)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("loadFile error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if got := cfg.Default.FollowBranchRemote; got != tt.want {
+				t.Errorf("FollowBranchRemote = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

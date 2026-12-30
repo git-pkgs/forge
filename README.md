@@ -137,6 +137,8 @@ This tells forge to use the `devrepo` git remote, that the project uses GitLab, 
 
 The `[default]` `remote` setting selects the git remote used when `--remote` is omitted. If neither is set, forge uses `origin`.
 
+Set `follow-branch-remote = true` under `[default]` to use the remote the current branch tracks (`branch.<name>.remote`) when neither `--remote` nor the `remote` setting is given. Branches without tracking information still use `origin`. With this on, `forge pr create --push` also pushes to the branch's `pushRemote`, then `remote.pushDefault`, then the tracking remote, the same order as `git push`. The pull request target is still resolved from the repository you pass or the selected remote.
+
 For a self-hosted instance served over plain HTTP (a local Forgejo in Docker, say), add `scheme = http` to its section in `~/.config/forge/config`, use `forge auth login --scheme http`, or pass a full URL to `--host`/`FORGE_HOST`:
 
 ```ini
