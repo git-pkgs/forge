@@ -390,6 +390,33 @@ func TestSetAndGetPRNumber(t *testing.T) {
 	}
 }
 
+func TestCheckRemoteName(t *testing.T) {
+	isolateGlobalGitConfig(t)
+	for _, tt := range []struct {
+		name string
+		ok   bool
+	}{
+		{"fork", true},
+		{"my-fork", true},
+		{"team/fork", true},
+		{"my fork", false},
+		{"a..b", false},
+		{"x.lock", false},
+		{"a~b", false},
+		{"a:b", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			err := CheckRemoteName(context.Background(), tt.name)
+			if tt.ok && err != nil {
+				t.Errorf("CheckRemoteName(%q) = %v, want nil", tt.name, err)
+			}
+			if !tt.ok && err == nil {
+				t.Errorf("CheckRemoteName(%q) = nil, want an error", tt.name)
+			}
+		})
+	}
+}
+
 func TestGetPRNumberGhFormat(t *testing.T) {
 	dir := initGitRepo(t)
 	ctx := context.Background()

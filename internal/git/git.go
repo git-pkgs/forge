@@ -168,6 +168,15 @@ func AddRemote(ctx context.Context, dir, name, url string) error {
 	return err
 }
 
+// CheckRemoteName reports whether name can be used as a remote name. Git names
+// remote-tracking refs refs/remotes/<name>/..., so the same ref-name rules apply.
+func CheckRemoteName(ctx context.Context, name string) error {
+	if _, err := runGit(ctx, "", "check-ref-format", "refs/remotes/"+name+"/x"); err != nil {
+		return fmt.Errorf("%q is not a valid remote name", name)
+	}
+	return nil
+}
+
 // Remotes returns the names of the configured remotes.
 func Remotes(ctx context.Context, dir string) ([]string, error) {
 	out, err := runGit(ctx, dir, "remote")

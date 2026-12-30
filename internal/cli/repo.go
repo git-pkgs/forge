@@ -761,15 +761,16 @@ func domainFromFlags() string {
 	return resolve.Domain(flagForgeType)
 }
 
-// checkNewRemoteName fails unless name can be added as a new remote of the
-// current repository: it must be a usable name, there must be a repository,
-// and no remote may have that name yet.
+// checkNewRemoteName fails unless name can be added as a new remote here.
 func checkNewRemoteName(ctx context.Context, name string) error {
 	if name == "" {
 		return fmt.Errorf("--add-remote must not be empty")
 	}
 	if strings.HasPrefix(name, "-") {
 		return fmt.Errorf("--add-remote name %q must not start with a dash", name)
+	}
+	if err := git.CheckRemoteName(ctx, name); err != nil {
+		return fmt.Errorf("--add-remote: %w", err)
 	}
 	remotes, err := git.Remotes(ctx, "")
 	if err != nil {

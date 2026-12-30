@@ -504,6 +504,9 @@ func TestRepoForkAddRemoteChecksTheNameBeforeForking(t *testing.T) {
 		{name: "existing remote", remote: "origin", want: `remote "origin" already exists`},
 		{name: "empty name", remote: "", want: "must not be empty"},
 		{name: "option-like name", remote: "-f", want: "must not start with"},
+		{name: "name with a space", remote: "my fork", want: "not a valid remote name"},
+		{name: "name ending in .lock", remote: "x.lock", want: "not a valid remote name"},
+		{name: "name with two dots", remote: "a..b", want: "not a valid remote name"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			svc, dir := newForkTest(t, "")
