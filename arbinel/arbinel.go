@@ -33,11 +33,12 @@ type arbinelForge struct {
 }
 
 var (
-	_ forge.APIBaseURLProvider = (*arbinelForge)(nil)
-	_ forge.IssueMover         = (*arbinelForge)(nil)
-	_ forge.PRConflictResolver = (*arbinelForge)(nil)
-	_ forge.PagesProvider      = (*arbinelForge)(nil)
-	_ forge.ChangeIDProvider   = (*arbinelForge)(nil)
+	_ forge.APIBaseURLProvider  = (*arbinelForge)(nil)
+	_ forge.IssueMover          = (*arbinelForge)(nil)
+	_ forge.PRConflictResolver  = (*arbinelForge)(nil)
+	_ forge.PagesProvider       = (*arbinelForge)(nil)
+	_ forge.PackageScanProvider = (*arbinelForge)(nil)
+	_ forge.ChangeIDProvider    = (*arbinelForge)(nil)
 )
 
 // New creates an Arbinel forge backend.
@@ -209,6 +210,15 @@ func (f *arbinelForge) GetPagesLog(ctx context.Context, owner, repo string) (str
 		log.WriteString(s.Text)
 	}
 	return log.String(), nil
+}
+
+func (f *arbinelForge) ListPackageScans(ctx context.Context, owner, packageType, name, version string) ([]forge.PackageScan, error) {
+	var out []forge.PackageScan
+	err := f.do(ctx, http.MethodGet, nil, &out, "packages", owner, packageType, name, version, "vulnerabilities")
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (f *arbinelForge) GetChangeID(ctx context.Context, owner, repo, ref string) (string, error) {
