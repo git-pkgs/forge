@@ -426,6 +426,7 @@ func prCreateCmd() *cobra.Command {
 	cmd.Flags().BoolVarP(&flagFill, "fill", "f", false, "Fill title and body from commits; head defaults to the current branch and base to the default branch")
 	cmd.Flags().BoolVar(&flagPush, "push", false, "Push the head branch before creating the PR")
 	cmd.Flags().StringVar(&flagPushRemote, "push-remote", "", "Git remote to push the head branch to (default: the --remote choice); requires --push")
+	_ = cmd.RegisterFlagCompletionFunc("push-remote", completeRemoteNames)
 	cmd.Flags().StringSliceVarP(&flagReviewers, "reviewer", "r", nil, "Request a reviewer")
 	cmd.Flags().StringSliceVarP(&flagAssignees, "assignee", "a", nil, "Assign to a user")
 	cmd.Flags().StringSliceVarP(&flagLabels, "label", "l", nil, "Add a label")
@@ -530,12 +531,8 @@ func splitPRHead(head string) (owner, branch string, err error) {
 	return owner, branch, nil
 }
 
-// headForPushRemote returns the head to open the PR with. When the push remote
-// belongs to another owner on a forge that accepts OWNER:BRANCH heads, that
-// owner becomes the head owner, so a fork can be chosen with --push-remote
-// alone. An explicit qualified head, a remote owned by the target owner and a
-// remote that can't be mapped to a forge repository are left as they are; the
-// push checks then accept or reject them.
+// headForPushRemote prefixes a bare branch head with the push remote's owner when
+// that owner differs from the target's and the forge accepts OWNER:BRANCH heads.
 func headForPushRemote(ctx context.Context, remote, owner, head string, supportsQualifiedHeads bool) (string, error) {
 	if !supportsQualifiedHeads {
 		return head, nil
