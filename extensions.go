@@ -2,6 +2,7 @@ package forges
 
 import (
 	"context"
+	"time"
 )
 
 // The interfaces in this file are implemented by forge backends that offer
@@ -96,6 +97,49 @@ type PagesStatus struct {
 	SiteID            string `json:"site_id"`
 	DeployKeyRequired bool   `json:"deploy_key_required"`
 	DeployKeyPresent  bool   `json:"deploy_key_present"` // only meaningful if DeployKeyRequired is set
+}
+
+// PackageScanProvider reports known vulnerabilities in published packages.
+type PackageScanProvider interface {
+	// ListPackageScans returns one scan per image of a package version, so a
+	// multi-platform container version has one for each platform.
+	ListPackageScans(ctx context.Context, owner, packageType, name, version string) ([]PackageScan, error)
+}
+
+// PackageScan is the vulnerability scan of one image of a package version.
+type PackageScan struct {
+	Platform string `json:"platform,omitempty"`
+	Digest   string `json:"digest"`
+	// Status is not_scanned, queued, running, done or failed. A scan that is
+	// not done may still carry the previous report.
+	Status          string                 `json:"status"`
+	Scanner         string                 `json:"scanner,omitempty"`
+	ScannedAt       *time.Time             `json:"scanned_at,omitempty"`
+	Error           string                 `json:"error,omitempty"`
+	Summary         *PackageScanSummary    `json:"summary,omitempty"` // nil if there is no report
+	Vulnerabilities []PackageVulnerability `json:"vulnerabilities"`
+}
+
+// PackageScanSummary counts vulnerabilities by severity. Negligible ones are
+// counted as low.
+type PackageScanSummary struct {
+	Critical int `json:"critical"`
+	High     int `json:"high"`
+	Medium   int `json:"medium"`
+	Low      int `json:"low"`
+	Unknown  int `json:"unknown"`
+}
+
+// PackageVulnerability is a vulnerability found in a package.
+type PackageVulnerability struct {
+	ID          string   `json:"id"`
+	Package     string   `json:"package"`
+	Version     string   `json:"version"`
+	FixVersion  string   `json:"fix_version,omitempty"` // empty if there is no fix yet
+	Severity    string   `json:"severity"`
+	CVSSScore   float64  `json:"cvss_score,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Links       []string `json:"links,omitempty"`
 }
 
 // ChangeIDProvider looks up the Jujutsu (jj) change IDs of commits.
