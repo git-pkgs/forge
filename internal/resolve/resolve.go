@@ -365,11 +365,11 @@ func parseRemoteURL(name, rawURL string) (domain, owner, repo string, err error)
 	if strings.HasPrefix(rawURL, radicle.RemoteScheme) {
 		return "", "", "", fmt.Errorf("remote %q is a Radicle remote and has no host", name)
 	}
-	domain, owner, repo, err = forges.ParseRepoURL(rawURL)
+	domain, owner, repo, err = ParseRemoteURL(rawURL)
 	if err != nil {
 		return "", "", "", fmt.Errorf("parsing remote %q URL: %w", name, err)
 	}
-	return mapSSHHost(domain), owner, repo, nil
+	return domain, owner, repo, nil
 }
 
 // mapSSHHost translates a git-over-ssh hostname to the corresponding API
