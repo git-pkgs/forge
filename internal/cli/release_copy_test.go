@@ -3,6 +3,7 @@ package cli
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/git-pkgs/forge"
+	"github.com/git-pkgs/forge/internal/resolve"
 )
 
 // copyReleaseService holds one release and logs what is written to it.
@@ -40,6 +42,9 @@ func (s *copyReleaseService) DownloadAsset(_ context.Context, _, _ string, id in
 }
 
 func (s *copyReleaseService) UploadAsset(_ context.Context, _, _, tag string, file *os.File) (*forges.ReleaseAsset, error) {
+	if filepath.Base(file.Name()) == "full" {
+		return nil, errors.New("no space")
+	}
 	body, err := io.ReadAll(file)
 	s.log = append(s.log, fmt.Sprintf("upload %s %s %s", tag, filepath.Base(file.Name()), body))
 	return &forges.ReleaseAsset{}, err
@@ -66,11 +71,13 @@ func TestCopyRelease(t *testing.T) {
 		{name: "ID fallback found another release", dst: &forges.Release{TagName: "v0"}, wantAssets: "[{a copied } {b copied }]", wantLog: created + ",upload v1 a body1,upload v1 b body2"},
 		{name: "existing is untouched", dst: &forges.Release{TagName: "v1", Assets: []forges.ReleaseAsset{a}}, wantAssets: "[{a present } {b missing }]", wantErr: "1 of 2"},
 		{name: "partial upload", dst: &forges.Release{TagName: "v1", Assets: []forges.ReleaseAsset{{Name: "a"}, b}}, wantAssets: "[{a failed already present with a different size} {b present }]", wantErr: "1 of 2"},
-		{name: "failed asset and no title", edit: func(r *forges.Release) { r.Title, r.Assets = "", []forges.ReleaseAsset{{Name: "x"}, b} },
-			wantAssets: "[{x failed download: downloading release assets is not supported by this forge} {b copied }]",
+		{name: "failed upload and no title", edit: func(r *forges.Release) { r.Title, r.Assets = "", []forges.ReleaseAsset{{ID: 1, Name: "full"}, b} },
+			wantAssets: "[{full failed upload: no space} {b copied }]",
 			wantLog:    "create v1 v1 Notes true,upload v1 b body2", wantErr: "1 of 2"},
+		{name: "failed download creates nothing", edit: func(r *forges.Release) { r.Assets = []forges.ReleaseAsset{a, {Name: "x"}} },
+			wantErr: "download x: downloading release assets is not supported by this forge"},
 		{name: "short download", edit: func(r *forges.Release) { r.Assets = []forges.ReleaseAsset{{ID: 1, Name: "a", Size: 9}} },
-			wantAssets: "[{a failed download: got 5 of 9 bytes}]", wantLog: created, wantErr: "1 of 1"},
+			wantErr: "download a: got 5 of 9 bytes"},
 		{name: "source ID fallback found another release", edit: func(r *forges.Release) { r.TagName = "v0" }, wantErr: "pass its tag name"},
 		{name: "tag not pushed", tag: "v2", edit: func(r *forges.Release) { r.TagName = "v2" }, wantErr: "push it first"},
 		{name: "draft", edit: func(r *forges.Release) { r.Draft = true }, wantErr: "draft"},
@@ -108,6 +115,7 @@ func TestReleaseCopyRemotes(t *testing.T) {
 	mustGit(t, dir, "remote", "add", "again", "git@github.com:Acme/tool.git")
 	t.Chdir(dir)
 	t.Cleanup(func() { flagForgeType = "" })
+	t.Cleanup(resolve.UseDefaultRemote)
 	for remote, want := range map[string]string{"again": "same repository", "nope": "nope", "": "required", "gitea": "--forge-type"} {
 		flagForgeType = map[string]string{"gitea": "gitea"}[remote]
 		cmd := releaseCopyCmd()

@@ -39,10 +39,11 @@ func releaseCopyCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "copy <tag> --from <remote> --to <remote>",
 		Short: "Copy a release and its assets to another remote",
-		Long: "Copy a published release and its assets between two Git remotes. The tag must already exist on the destination.\n\n" +
+		Long: "Copy a published release and its assets between two Git remotes. The tag must already exist on the destination. " +
+			"Every asset is downloaded before the release is created.\n\n" +
 			"A release that already exists on the destination is left untouched, and each asset is reported as present or missing. " +
 			"Use forge release upload to add a missing one.\n\n" +
-			"Assets can be copied from GitHub to GitHub, Gitea, Forgejo and Arbinel. GitLab has no prereleases, so a prerelease becomes a normal release there.",
+			"A release with assets can only be copied from GitHub, and its assets only to GitHub, Gitea, Forgejo and Arbinel. GitLab has no prereleases, so a prerelease becomes a normal release there.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if flagRepo != "" || flagHost != "" || flagRemote != "" || flagForgeType != "" {
@@ -82,7 +83,6 @@ func resolveRelease(remote string) (r releaseRepo, err error) {
 func copyRelease(ctx context.Context, from, to releaseRepo, tag string) (*releaseCopy, error) {
 	src, err := from.forge.Releases().Get(ctx, from.owner, from.repo, tag)
 	if err == nil && src.Draft {
-		// A draft can't be looked up by tag, so a retry would create a second copy.
 		err = fmt.Errorf("release %s is a draft, publish it before copying it", tag)
 	} else if err == nil && src.TagName != tag {
 		// Get falls back to the release ID, so a numeric tag can return an unrelated release.
@@ -93,8 +93,22 @@ func copyRelease(ctx context.Context, from, to releaseRepo, tag string) (*releas
 	}
 	result := &releaseCopy{Assets: []assetCopy{}}
 	result.Release, err = to.forge.Releases().Get(ctx, to.owner, to.repo, src.TagName)
+	var files []string
 	// The same ID fallback applies on the destination.
 	if errors.Is(err, forges.ErrNotFound) || (err == nil && result.Release.TagName != src.TagName) {
+		dir, mkErr := os.MkdirTemp("", "forge-release-")
+		if mkErr != nil {
+			return nil, mkErr
+		}
+		defer func() { _ = os.RemoveAll(dir) }()
+		// Download everything before creating the release, so a failed download leaves the destination as it was.
+		for _, asset := range src.Assets {
+			file, err := downloadAsset(ctx, from, dir, asset)
+			if err != nil {
+				return nil, fmt.Errorf("source: download %s: %w", asset.Name, notSupported(err, "downloading release assets"))
+			}
+			files = append(files, file)
+		}
 		var tags []forges.Tag
 		tags, err = to.forge.Repos().ListTags(ctx, to.owner, to.repo)
 		// Forges create a missing tag on the default branch, which may not be the released commit.
@@ -110,7 +124,7 @@ func copyRelease(ctx context.Context, from, to releaseRepo, tag string) (*releas
 	if err != nil {
 		return nil, fmt.Errorf("destination: %w", notSupported(err, "releases"))
 	}
-	for _, asset := range src.Assets {
+	for n, asset := range src.Assets {
 		c := assetCopy{Name: asset.Name, Status: "copied"}
 		i := slices.IndexFunc(result.Release.Assets, func(a forges.ReleaseAsset) bool { return a.Name == asset.Name })
 		switch {
@@ -122,7 +136,7 @@ func copyRelease(ctx context.Context, from, to releaseRepo, tag string) (*releas
 		case !result.Created:
 			c.Status = "missing"
 		default:
-			if err := transferAsset(ctx, from, to, src.TagName, asset); err != nil {
+			if err := uploadAsset(ctx, to, src.TagName, files[n]); err != nil {
 				c.Status, c.Error = "failed", err.Error()
 			}
 		}
@@ -131,33 +145,38 @@ func copyRelease(ctx context.Context, from, to releaseRepo, tag string) (*releas
 	return result, nil
 }
 
-// transferAsset uses a temporary file because UploadAsset names the asset after the file it is given.
-func transferAsset(ctx context.Context, from, to releaseRepo, tag string, asset forges.ReleaseAsset) error {
+// downloadAsset saves an asset in its own directory under dir and returns its path.
+// The file keeps the asset's name because UploadAsset names the asset after the file it is given.
+func downloadAsset(ctx context.Context, from releaseRepo, dir string, asset forges.ReleaseAsset) (string, error) {
 	rc, err := from.forge.Releases().DownloadAsset(ctx, from.owner, from.repo, asset.ID)
 	if err != nil {
-		return fmt.Errorf("download: %w", notSupported(err, "downloading release assets"))
+		return "", err
 	}
 	defer func() { _ = rc.Close() }()
-	dir, err := os.MkdirTemp("", "forge-release-")
+	dir, err = os.MkdirTemp(dir, "")
 	if err != nil {
-		return err
+		return "", err
 	}
-	defer func() { _ = os.RemoveAll(dir) }()
 	f, err := os.Create(filepath.Join(dir, filepath.Base(asset.Name)))
+	if err != nil {
+		return "", err
+	}
+	n, err := io.Copy(f, rc)
+	if err = errors.Join(err, f.Close()); err != nil {
+		return "", err
+	}
+	if asset.Size != 0 && n != int64(asset.Size) {
+		return "", fmt.Errorf("got %d of %d bytes", n, asset.Size)
+	}
+	return f.Name(), nil
+}
+
+func uploadAsset(ctx context.Context, to releaseRepo, tag, file string) error {
+	f, err := os.Open(file)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	n, err := io.Copy(f, rc)
-	if err == nil && asset.Size != 0 && n != int64(asset.Size) {
-		err = fmt.Errorf("got %d of %d bytes", n, asset.Size)
-	}
-	if err == nil {
-		_, err = f.Seek(0, io.SeekStart)
-	}
-	if err != nil {
-		return fmt.Errorf("download: %w", err)
-	}
 	if _, err := to.forge.Releases().UploadAsset(ctx, to.owner, to.repo, tag, f); err != nil {
 		return fmt.Errorf("upload: %w", notSupported(err, "uploading release assets"))
 	}
