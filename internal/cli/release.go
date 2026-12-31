@@ -29,6 +29,7 @@ func init() {
 	releaseCmd.AddCommand(releaseDeleteCmd())
 	releaseCmd.AddCommand(releaseUploadCmd())
 	releaseCmd.AddCommand(releaseDownloadCmd())
+	releaseCmd.AddCommand(releaseCopyCmd())
 }
 
 func releaseListCmd() *cobra.Command {
