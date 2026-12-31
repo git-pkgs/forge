@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -9,6 +11,7 @@ import (
 	"testing"
 
 	forges "github.com/git-pkgs/forge"
+	"github.com/git-pkgs/forge/internal/output"
 	"github.com/git-pkgs/forge/internal/resolve"
 )
 
@@ -86,6 +89,7 @@ func gitRepoWithRemotes(t *testing.T, remotes [][2]string) {
 }
 
 func TestResolveReleaseTargets(t *testing.T) {
+	t.Cleanup(resolve.UseDefaultRemote)
 	gitRepoWithRemotes(t, [][2]string{
 		{"github", "https://github.com/acme/tool.git"},
 		{"codeberg", "https://codeberg.org/acme/tool.git"},
@@ -111,6 +115,7 @@ func TestResolveReleaseTargets(t *testing.T) {
 }
 
 func TestResolveReleaseTargetsFailsBeforePublishing(t *testing.T) {
+	t.Cleanup(resolve.UseDefaultRemote)
 	gitRepoWithRemotes(t, [][2]string{{"github", "https://github.com/acme/tool.git"}})
 
 	targets, _, err := resolveReleaseTargets([]string{"github", "nope"}, "")
@@ -133,6 +138,7 @@ func TestReleaseCreateRemoteFlagRepeats(t *testing.T) {
 }
 
 func TestReleaseCreateSingleRemoteKeepsSingleTarget(t *testing.T) {
+	t.Cleanup(resolve.UseDefaultRemote)
 	releases := &recordingReleases{}
 	resolve.SetTestForge(&mockForge{releaseService: releases}, "acme", "tool", "example.com")
 	t.Cleanup(resolve.ResetTestForge)
@@ -145,6 +151,9 @@ func TestReleaseCreateSingleRemoteKeepsSingleTarget(t *testing.T) {
 	}
 	if len(releases.calls) != 1 {
 		t.Errorf("calls = %v, want exactly one", releases.calls)
+	}
+	if got := resolve.RemoteName(); got != "github" {
+		t.Errorf("remote = %q, want github", got)
 	}
 }
 
@@ -159,5 +168,122 @@ func TestReleaseCreateSeveralRemotesRejectRepoFlag(t *testing.T) {
 	err := cmd.Execute()
 	if err == nil || !strings.Contains(err.Error(), "--repo") {
 		t.Fatalf("err = %v, want an error about combining --remote with --repo", err)
+	}
+}
+
+func TestResolveReleaseTargetsRejectsEmptyName(t *testing.T) {
+	t.Cleanup(resolve.UseDefaultRemote)
+	gitRepoWithRemotes(t, [][2]string{
+		{"origin", "https://github.com/acme/tool.git"},
+		{"codeberg", "https://codeberg.org/acme/tool.git"},
+	})
+
+	for _, remotes := range [][]string{{"", "codeberg"}, {"codeberg", ""}} {
+		targets, _, err := resolveReleaseTargets(remotes, "")
+		if err == nil || !strings.Contains(err.Error(), "remote name") {
+			t.Errorf("remotes %q: err = %v, want an error about the empty name", remotes, err)
+		}
+		if targets != nil {
+			t.Errorf("remotes %q: targets = %+v, want none", remotes, targets)
+		}
+	}
+}
+
+func TestReleaseCreateSeveralRemotesRejectHostFlag(t *testing.T) {
+	old := flagHost
+	flagHost = "codeberg.org"
+	t.Cleanup(func() { flagHost = old })
+
+	releases := &recordingReleases{}
+	resolve.SetTestForge(&mockForge{releaseService: releases}, "acme", "tool", "example.com")
+	t.Cleanup(resolve.ResetTestForge)
+
+	cmd := releaseCreateCmd()
+	cmd.SetArgs([]string{"--tag", "v1", "--remote", "a", "--remote", "b"})
+	cmd.SetContext(context.Background())
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "--host") {
+		t.Fatalf("err = %v, want an error about combining --host with several --remote flags", err)
+	}
+	if len(releases.calls) != 0 {
+		t.Errorf("published despite the error: %v", releases.calls)
+	}
+}
+
+func TestCreateReleasesRepositoryIncludesDomain(t *testing.T) {
+	targets := []releaseTarget{
+		{Remote: "github", Forge: &mockForge{releaseService: &recordingReleases{}}, Owner: "acme", Repo: "tool", Domain: "github.com"},
+		{Remote: "codeberg", Forge: &mockForge{releaseService: &recordingReleases{}}, Owner: "acme", Repo: "tool", Domain: "codeberg.org"},
+	}
+
+	got := createReleases(context.Background(), targets, forges.CreateReleaseOpts{TagName: "v1"})
+
+	if got[0].Repository != "github.com/acme/tool" || got[1].Repository != "codeberg.org/acme/tool" {
+		t.Errorf("repositories = %q, %q, want the domain in each", got[0].Repository, got[1].Repository)
+	}
+}
+
+func printOutcomesFixture() ([]string, []releaseOutcome) {
+	notes := []string{`skipping remote "mirror": same repository as "github"`}
+	outcomes := []releaseOutcome{
+		{Remote: "github", Repository: "github.com/acme/tool", Release: &forges.Release{TagName: "v1", Title: "First", HTMLURL: "https://github.com/acme/tool/releases/v1"}},
+		{Remote: "codeberg", Repository: "codeberg.org/acme/tool", Error: "boom"},
+	}
+	return notes, outcomes
+}
+
+func TestPrintReleaseOutcomesJSON(t *testing.T) {
+	notes, outcomes := printOutcomesFixture()
+	var stdout, stderr bytes.Buffer
+
+	err := printReleaseOutcomes(&output.Printer{Format: output.JSON, Out: &stdout}, &stderr, notes, outcomes)
+
+	if err == nil || !strings.Contains(err.Error(), "1 of 2") {
+		t.Errorf("err = %v, want the failed-remote error", err)
+	}
+	var got []releaseOutcome
+	if jsonErr := json.Unmarshal(stdout.Bytes(), &got); jsonErr != nil {
+		t.Fatalf("stdout is not a JSON list: %v\n%s", jsonErr, stdout.String())
+	}
+	if len(got) != 2 || got[0].Remote != "github" || got[0].Release == nil || got[0].Release.TagName != "v1" {
+		t.Errorf("first entry = %+v, want the github release", got)
+	}
+	if got[1].Remote != "codeberg" || got[1].Error != "boom" || got[1].Release != nil {
+		t.Errorf("second entry = %+v, want the codeberg failure", got[1])
+	}
+	if want := notes[0] + "\n"; stderr.String() != want {
+		t.Errorf("stderr = %q, want %q", stderr.String(), want)
+	}
+}
+
+func TestPrintReleaseOutcomesText(t *testing.T) {
+	notes, outcomes := printOutcomesFixture()
+	var stdout, stderr bytes.Buffer
+
+	err := printReleaseOutcomes(&output.Printer{Format: output.Table, Out: &stdout}, &stderr, notes, outcomes)
+
+	if err == nil || !strings.Contains(err.Error(), "1 of 2") {
+		t.Errorf("err = %v, want the failed-remote error", err)
+	}
+	want := "github (github.com/acme/tool): v1 First\n" +
+		"https://github.com/acme/tool/releases/v1\n" +
+		"codeberg (codeberg.org/acme/tool): failed: boom\n"
+	if stdout.String() != want {
+		t.Errorf("stdout = %q, want %q", stdout.String(), want)
+	}
+	if wantNotes := notes[0] + "\n"; stderr.String() != wantNotes {
+		t.Errorf("stderr = %q, want %q", stderr.String(), wantNotes)
+	}
+}
+
+func TestPrintReleaseOutcomesAllSucceeded(t *testing.T) {
+	_, outcomes := printOutcomesFixture()
+	var stdout, stderr bytes.Buffer
+
+	if err := printReleaseOutcomes(&output.Printer{Format: output.Table, Out: &stdout}, &stderr, nil, outcomes[:1]); err != nil {
+		t.Errorf("err = %v, want nil when every remote succeeded", err)
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("stderr = %q, want empty without notes", stderr.String())
 	}
 }

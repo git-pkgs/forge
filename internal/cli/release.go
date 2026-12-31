@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -229,7 +230,6 @@ func releaseCreateCmd() *cobra.Command {
 	return cmd
 }
 
-// releaseTarget is one repository a release is published to.
 type releaseTarget struct {
 	Remote string
 	Forge  forges.Forge
@@ -238,7 +238,6 @@ type releaseTarget struct {
 	Domain string
 }
 
-// releaseOutcome is the result of publishing to one target.
 type releaseOutcome struct {
 	Remote     string          `json:"remote"`
 	Repository string          `json:"repository"`
@@ -246,16 +245,18 @@ type releaseOutcome struct {
 	Error      string          `json:"error,omitempty"`
 }
 
-// resolveReleaseTargets maps remote names to repositories. It resolves every
-// name before anything is published, so a typo in the last --remote does not
-// leave the earlier ones half done. A remote that points at the same
-// repository as an earlier one is skipped and noted in the returned slice.
+// resolveReleaseTargets resolves every remote before the first publish, so a typo in a later --remote cannot leave earlier ones half done.
 func resolveReleaseTargets(remotes []string, flagForgeType string) ([]releaseTarget, []string, error) {
 	var (
 		targets []releaseTarget
 		skipped []string
 		seen    = map[string]string{}
 	)
+	for _, name := range remotes {
+		if name == "" {
+			return nil, nil, fmt.Errorf("--remote needs a remote name")
+		}
+	}
 	for _, name := range remotes {
 		resolve.SetRemote(name)
 		forge, owner, repoName, domain, err := resolve.Repo("", flagForgeType)
@@ -273,12 +274,10 @@ func resolveReleaseTargets(remotes []string, flagForgeType string) ([]releaseTar
 	return targets, skipped, nil
 }
 
-// createReleases publishes opts to every target and reports each outcome. A
-// failure on one target does not stop the others.
 func createReleases(ctx context.Context, targets []releaseTarget, opts forges.CreateReleaseOpts) []releaseOutcome {
 	outcomes := make([]releaseOutcome, 0, len(targets))
 	for _, t := range targets {
-		out := releaseOutcome{Remote: t.Remote, Repository: repoDisplayName(t.Owner, t.Repo)}
+		out := releaseOutcome{Remote: t.Remote, Repository: t.Domain + "/" + repoDisplayName(t.Owner, t.Repo)}
 		release, err := t.Forge.Releases().Create(ctx, t.Owner, t.Repo, opts)
 		if err != nil {
 			out.Error = notSupported(err, "releases").Error()
@@ -290,7 +289,6 @@ func createReleases(ctx context.Context, targets []releaseTarget, opts forges.Cr
 	return outcomes
 }
 
-// releaseOutcomesError is nil when every target succeeded.
 func releaseOutcomesError(outcomes []releaseOutcome) error {
 	failed := 0
 	for _, o := range outcomes {
@@ -308,17 +306,22 @@ func createReleaseOnRemotes(cmd *cobra.Command, remotes []string, opts forges.Cr
 	if flagRepo != "" {
 		return fmt.Errorf("--remote cannot be combined with --repo (-R)")
 	}
+	if flagHost != "" {
+		return fmt.Errorf("--host cannot be combined with several --remote flags: it would send every remote to the same host")
+	}
 	targets, skipped, err := resolveReleaseTargets(remotes, flagForgeType)
 	if err != nil {
 		return err
 	}
-	for _, note := range skipped {
-		_, _ = fmt.Fprintln(os.Stderr, note)
-	}
-
 	outcomes := createReleases(cmd.Context(), targets, opts)
+	return printReleaseOutcomes(printer(), os.Stderr, skipped, outcomes)
+}
 
-	p := printer()
+// printReleaseOutcomes writes the notes to notes, then the outcomes to p.Out, and returns the error for any failed remote.
+func printReleaseOutcomes(p *output.Printer, notes io.Writer, skipped []string, outcomes []releaseOutcome) error {
+	for _, note := range skipped {
+		_, _ = fmt.Fprintln(notes, note)
+	}
 	if p.Format == output.JSON {
 		if err := p.PrintJSON(outcomes); err != nil {
 			return err
@@ -327,12 +330,12 @@ func createReleaseOnRemotes(cmd *cobra.Command, remotes []string, opts forges.Cr
 	}
 	for _, o := range outcomes {
 		if o.Error != "" {
-			_, _ = fmt.Fprintf(os.Stdout, "%s (%s): failed: %s\n", output.Sanitize(o.Remote), output.Sanitize(o.Repository), output.Sanitize(o.Error))
+			_, _ = fmt.Fprintf(p.Out, "%s (%s): failed: %s\n", output.Sanitize(o.Remote), output.Sanitize(o.Repository), output.Sanitize(o.Error))
 			continue
 		}
-		_, _ = fmt.Fprintf(os.Stdout, "%s (%s): %s %s\n", output.Sanitize(o.Remote), output.Sanitize(o.Repository), output.Sanitize(o.Release.TagName), output.Sanitize(o.Release.Title))
+		_, _ = fmt.Fprintf(p.Out, "%s (%s): %s %s\n", output.Sanitize(o.Remote), output.Sanitize(o.Repository), output.Sanitize(o.Release.TagName), output.Sanitize(o.Release.Title))
 		if o.Release.HTMLURL != "" {
-			_, _ = fmt.Fprintln(os.Stdout, o.Release.HTMLURL)
+			_, _ = fmt.Fprintln(p.Out, o.Release.HTMLURL)
 		}
 	}
 	return releaseOutcomesError(outcomes)
