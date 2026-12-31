@@ -356,7 +356,7 @@ func (s *giteaRepoService) ListTags(ctx context.Context, owner, repo string) ([]
 			}
 			allTags = append(allTags, tag)
 		}
-		if len(tags) < defaultPageSize {
+		if lastPage(resp, len(tags), defaultPageSize) {
 			break
 		}
 		page++
