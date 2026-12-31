@@ -940,19 +940,23 @@ func ensureRemote(ctx context.Context, preferredName, cloneURL string) (string, 
 // remoteMatches reports whether existingURL points to the same repo as wantURL.
 // It first checks for an exact match, then falls back to comparing domain/owner/repo
 // so that SSH and HTTPS URLs for the same repository are treated as equivalent.
+// Case is ignored because the API returns the canonical spelling of a name while
+// a remote keeps whatever was typed.
 func remoteMatches(existingURL, wantURL string) bool {
 	if existingURL == wantURL {
 		return true
 	}
-	wantDomain, wantOwner, wantRepo, err := forges.ParseRepoURL(wantURL)
+	wantDomain, wantOwner, wantRepo, err := resolve.ParseRemoteURL(wantURL)
 	if err != nil {
 		return false
 	}
-	domain, owner, repo, err := forges.ParseRepoURL(existingURL)
+	domain, owner, repo, err := resolve.ParseRemoteURL(existingURL)
 	if err != nil {
 		return false
 	}
-	return domain == wantDomain && owner == wantOwner && repo == wantRepo
+	return strings.EqualFold(domain, wantDomain) &&
+		strings.EqualFold(owner, wantOwner) &&
+		strings.EqualFold(repo, wantRepo)
 }
 
 // isFullRef reports whether ref is a fully-qualified git ref (e.g.
