@@ -183,7 +183,7 @@ func SetDefaultRemote(ctx context.Context, dir, name string) error {
 	if name == "" {
 		return fmt.Errorf("empty remote name")
 	}
-	_, err := runGit(ctx, dir, "config", "--local", defaultRemoteKey, name)
+	_, err := runGit(ctx, dir, "config", "--local", "--replace-all", defaultRemoteKey, name)
 	return err
 }
 

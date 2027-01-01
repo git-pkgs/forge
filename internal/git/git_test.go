@@ -441,6 +441,25 @@ func TestUnsetDefaultRemoteClearsEveryValue(t *testing.T) {
 	}
 }
 
+func TestSetDefaultRemoteReplacesEveryValue(t *testing.T) {
+	dir := initGitRepo(t)
+	isolateGlobalGitConfig(t)
+	ctx := context.Background()
+	mustGit(t, dir, "config", "--local", "--add", "forge.remote", "origin")
+	mustGit(t, dir, "config", "--local", "--add", "forge.remote", "fork")
+
+	if err := SetDefaultRemote(ctx, dir, "upstream"); err != nil {
+		t.Fatalf("SetDefaultRemote with two values set: %v", err)
+	}
+	out, err := runGit(ctx, dir, "config", "--local", "--get-all", "forge.remote")
+	if err != nil {
+		t.Fatalf("reading forge.remote: %v", err)
+	}
+	if out != "upstream" {
+		t.Fatalf("forge.remote = %q, want only upstream", out)
+	}
+}
+
 func TestUnsetDefaultRemoteOutsideARepoFails(t *testing.T) {
 	isolateGlobalGitConfig(t)
 	dir := t.TempDir()
