@@ -408,12 +408,16 @@ func PushRemoteRepo(ctx context.Context, name string) (domain, owner, repo strin
 	}
 
 	rawURL := strings.TrimSpace(string(out))
-	parsed, parseErr := url.Parse(rawURL)
-	if filepath.IsAbs(rawURL) || (parseErr == nil && parsed.Scheme == "file") {
+	if isLocalPath(rawURL) {
 		return "", "", "", fmt.Errorf("push remote %q uses a local path", name)
 	}
 
 	return ParseRemoteURL(rawURL)
+}
+
+func isLocalPath(rawURL string) bool {
+	parsed, err := url.Parse(rawURL)
+	return filepath.IsAbs(rawURL) || (err == nil && parsed.Scheme == "file")
 }
 
 // ParseRemoteURL returns the forge domain, owner, and repository a git remote
@@ -428,10 +432,13 @@ func ParseRemoteURL(rawURL string) (domain, owner, repo string, err error) {
 
 // FetchRemoteRepo returns the forge domain, owner, and repository a remote
 // fetches from, ignoring any separate push URL.
-func FetchRemoteRepo(_ context.Context, name string) (domain, owner, repo string, err error) {
+func FetchRemoteRepo(name string) (domain, owner, repo string, err error) {
 	rawURL, err := gitRemoteURL(name)
 	if err != nil {
 		return "", "", "", remoteReadError(name, err)
+	}
+	if isLocalPath(rawURL) {
+		return "", "", "", fmt.Errorf("remote %q uses a local path", name)
 	}
 	return parseRemoteURL(name, rawURL)
 }

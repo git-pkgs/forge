@@ -893,7 +893,7 @@ func TestFetchRemoteRepoIgnoresThePushURL(t *testing.T) {
 	mustGit(t, "remote", "add", "origin", "https://github.com/mainowner/project.git")
 	mustGit(t, "remote", "set-url", "--push", "origin", "git@github.com:forkowner/project.git")
 
-	domain, owner, repo, err := FetchRemoteRepo(context.Background(), "origin")
+	domain, owner, repo, err := FetchRemoteRepo("origin")
 	if err != nil {
 		t.Fatalf("FetchRemoteRepo: %v", err)
 	}
@@ -912,7 +912,7 @@ func TestFetchRemoteRepoRejectsLocalPath(t *testing.T) {
 	mustGit(t, "init", "-q")
 	mustGit(t, "remote", "add", "origin", filepath.Join(t.TempDir(), "remote.git"))
 
-	if _, _, _, err := FetchRemoteRepo(context.Background(), "origin"); err == nil {
+	if _, _, _, err := FetchRemoteRepo("origin"); err == nil {
 		t.Fatal("expected local-path remote to be rejected")
 	}
 }

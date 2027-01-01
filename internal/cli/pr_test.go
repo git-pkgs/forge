@@ -1239,10 +1239,10 @@ func TestCachedPRIsForComparesTheFetchURL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetCachedPR: %v", err)
 	}
-	if !cachedPRIsFor(context.Background(), cached, "github.com", "owner", "repo") {
+	if !cachedPRIsFor(cached, "github.com", "owner", "repo") {
 		t.Error("a refs/pull entry for origin was rejected for the repository origin fetches from")
 	}
-	if cachedPRIsFor(context.Background(), cached, "github.com", "forkowner", "repo") {
+	if cachedPRIsFor(cached, "github.com", "forkowner", "repo") {
 		t.Error("a refs/pull entry was accepted for the push URL's repository")
 	}
 }

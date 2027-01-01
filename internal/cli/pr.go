@@ -1087,7 +1087,7 @@ func prRepoKey(domain, owner, repo string) string {
 // cachedPRIsFor reports whether a cached PR number was recorded for the given
 // repository. A number cached before the repository was recorded can't be
 // checked, so it is not trusted and the caller looks the PR up again.
-func cachedPRIsFor(ctx context.Context, cached git.CachedPR, domain, owner, repo string) bool {
+func cachedPRIsFor(cached git.CachedPR, domain, owner, repo string) bool {
 	want := prRepoKey(domain, owner, repo)
 	switch {
 	case cached.Repo != "":
@@ -1095,7 +1095,7 @@ func cachedPRIsFor(ctx context.Context, cached git.CachedPR, domain, owner, repo
 	case cached.Remote != "":
 		// A gh refs/pull ref names no repository, so use the one the branch's
 		// remote points at.
-		d, o, r, err := resolve.FetchRemoteRepo(ctx, cached.Remote)
+		d, o, r, err := resolve.FetchRemoteRepo(cached.Remote)
 		return err == nil && prRepoKey(d, o, r) == want
 	}
 	return false
@@ -1111,7 +1111,7 @@ func findPRForCurrentBranch(ctx context.Context, f forges.Forge, domain, owner, 
 	}
 
 	// Reuse the cached number only when it was cached for this repository.
-	if cached, err := git.GetCachedPR(ctx, "", localBranch); err == nil && cachedPRIsFor(ctx, cached, domain, owner, repo) {
+	if cached, err := git.GetCachedPR(ctx, "", localBranch); err == nil && cachedPRIsFor(cached, domain, owner, repo) {
 		return cached.Number, nil
 	}
 
