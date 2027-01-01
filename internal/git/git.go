@@ -163,6 +163,44 @@ func RefExists(ctx context.Context, dir, ref string) bool {
 	return err == nil
 }
 
+// defaultRemoteKey is the local git config key holding the checkout's default remote.
+const defaultRemoteKey = "forge.remote"
+
+// DefaultRemote returns the default remote chosen for this checkout with
+// SetDefaultRemote. Only the repository's own git config counts, so a global
+// setting does not leak in. It returns "" when none was chosen.
+func DefaultRemote(ctx context.Context, dir string) string {
+	out, err := getLocalConfig(ctx, dir, defaultRemoteKey)
+	if err != nil {
+		return ""
+	}
+	return out
+}
+
+// SetDefaultRemote saves name as the default remote for this checkout in the
+// repository's local git config.
+func SetDefaultRemote(ctx context.Context, dir, name string) error {
+	if name == "" {
+		return fmt.Errorf("empty remote name")
+	}
+	_, err := runGit(ctx, dir, "config", "--local", "--replace-all", defaultRemoteKey, name)
+	return err
+}
+
+// configKeyNotSet is the exit status git config uses when the key is not set.
+const configKeyNotSet = 5
+
+// UnsetDefaultRemote removes the checkout's default remote. It is not an error
+// when none was set, but a failure such as running outside a repository is.
+func UnsetDefaultRemote(ctx context.Context, dir string) error {
+	_, err := runGit(ctx, dir, "config", "--local", "--unset-all", defaultRemoteKey)
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == configKeyNotSet {
+		return nil
+	}
+	return err
+}
+
 // Remotes returns the names of the configured remotes.
 func Remotes(ctx context.Context, dir string) ([]string, error) {
 	out, err := runGit(ctx, dir, "remote")
