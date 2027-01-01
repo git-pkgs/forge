@@ -445,6 +445,87 @@ func TestGetCachedPRGhFormatReportsTheRemote(t *testing.T) {
 	}
 }
 
+func TestDefaultRemoteIsLocalToTheCheckout(t *testing.T) {
+	dir := initGitRepo(t)
+	isolateGlobalGitConfig(t)
+	ctx := context.Background()
+
+	if got := DefaultRemote(ctx, dir); got != "" {
+		t.Fatalf("DefaultRemote = %q before any choice, want empty", got)
+	}
+
+	// A global setting must not count as this checkout's choice.
+	mustGit(t, dir, "config", "--global", "forge.remote", "elsewhere")
+	if got := DefaultRemote(ctx, dir); got != "" {
+		t.Fatalf("DefaultRemote = %q, want the global setting ignored", got)
+	}
+
+	if err := SetDefaultRemote(ctx, dir, "upstream"); err != nil {
+		t.Fatalf("SetDefaultRemote: %v", err)
+	}
+	if got := DefaultRemote(ctx, dir); got != "upstream" {
+		t.Fatalf("DefaultRemote = %q, want upstream", got)
+	}
+
+	if err := UnsetDefaultRemote(ctx, dir); err != nil {
+		t.Fatalf("UnsetDefaultRemote: %v", err)
+	}
+	if got := DefaultRemote(ctx, dir); got != "" {
+		t.Fatalf("DefaultRemote = %q after unset, want empty", got)
+	}
+	if err := UnsetDefaultRemote(ctx, dir); err != nil {
+		t.Fatalf("UnsetDefaultRemote with nothing set: %v", err)
+	}
+	if err := SetDefaultRemote(ctx, dir, ""); err == nil {
+		t.Fatal("expected an error for an empty remote name")
+	}
+}
+
+func TestUnsetDefaultRemoteClearsEveryValue(t *testing.T) {
+	dir := initGitRepo(t)
+	isolateGlobalGitConfig(t)
+	ctx := context.Background()
+	mustGit(t, dir, "config", "--local", "--add", "forge.remote", "origin")
+	mustGit(t, dir, "config", "--local", "--add", "forge.remote", "upstream")
+
+	if err := UnsetDefaultRemote(ctx, dir); err != nil {
+		t.Fatalf("UnsetDefaultRemote: %v", err)
+	}
+	if got := DefaultRemote(ctx, dir); got != "" {
+		t.Fatalf("DefaultRemote = %q after unset, want empty even with two values set", got)
+	}
+}
+
+func TestSetDefaultRemoteReplacesEveryValue(t *testing.T) {
+	dir := initGitRepo(t)
+	isolateGlobalGitConfig(t)
+	ctx := context.Background()
+	mustGit(t, dir, "config", "--local", "--add", "forge.remote", "origin")
+	mustGit(t, dir, "config", "--local", "--add", "forge.remote", "fork")
+
+	if err := SetDefaultRemote(ctx, dir, "upstream"); err != nil {
+		t.Fatalf("SetDefaultRemote with two values set: %v", err)
+	}
+	out, err := runGit(ctx, dir, "config", "--local", "--get-all", "forge.remote")
+	if err != nil {
+		t.Fatalf("reading forge.remote: %v", err)
+	}
+	if out != "upstream" {
+		t.Fatalf("forge.remote = %q, want only upstream", out)
+	}
+}
+
+func TestUnsetDefaultRemoteOutsideARepoFails(t *testing.T) {
+	isolateGlobalGitConfig(t)
+	dir := t.TempDir()
+	// The system temp dir can itself sit inside a repository.
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
+
+	if err := UnsetDefaultRemote(context.Background(), dir); err == nil {
+		t.Fatal("UnsetDefaultRemote outside a git repository returned nil, want an error")
+	}
+}
+
 func TestGetCachedPRGhFormat(t *testing.T) {
 	dir := initGitRepo(t)
 	ctx := context.Background()

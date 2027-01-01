@@ -41,6 +41,11 @@ var rootCmd = &cobra.Command{
 		if cfg != nil && cfg.Default.Remote != "" {
 			remote = cfg.Default.Remote
 		}
+		// A remote chosen for this checkout with 'forge remote set-default'
+		// beats the configured default but not an explicit --remote.
+		if local := git.DefaultRemote(cmd.Context(), ""); local != "" {
+			remote = local
+		}
 		if cmd.Flags().Changed("remote") && flagRemote != "" {
 			remote = flagRemote
 		}
@@ -80,7 +85,7 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&flagForgeType, "forge-type", "", "Force forge type: github, gitlab, gitea, forgejo, arbinel, bitbucket, gerrit, tangled, radicle")
 	rootCmd.PersistentFlags().StringVar(&flagHost, "host", "", "Force forge host (e.g. gitea.com, http://forgejo.local:3000); overrides FORGE_HOST and remote detection")
 	rootCmd.PersistentFlags().StringVarP(&flagOutput, "output", "o", "table", "Output format: table, json, plain")
-	rootCmd.PersistentFlags().StringVar(&flagRemote, "remote", "", "Git remote to use when --repo (-R) is not specified (default from config, otherwise origin)")
+	rootCmd.PersistentFlags().StringVar(&flagRemote, "remote", "", "Git remote to use when --repo (-R) is not specified (default from forge remote set-default, then config, otherwise origin)")
 	_ = rootCmd.RegisterFlagCompletionFunc("remote", completeRemoteNames)
 	rootCmd.PersistentFlags().BoolVar(&flagReadOnly, "read-only", false, "Refuse API requests that could modify the forge (also FORGE_READ_ONLY=true)")
 }

@@ -1,8 +1,11 @@
 package cli
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"os"
+	"strings"
 
 	"github.com/git-pkgs/forge"
 	"github.com/git-pkgs/forge/internal/output"
@@ -156,19 +159,17 @@ func releaseCreateCmd() *cobra.Command {
 		flagDraft      bool
 		flagPrerelease bool
 		flagNotes      bool
+		flagRemotes    []string
 	)
 
 	cmd := &cobra.Command{
 		Use:   "create",
 		Short: "Create a release",
+		Long: "Create a release. Repeat --remote to publish the same release to several named remotes; " +
+			"each remote is reported on its own and a failure on one does not stop the others.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if flagTag == "" {
 				return fmt.Errorf("--tag is required")
-			}
-
-			forge, owner, repoName, _, err := resolve.Repo(flagRepo, flagForgeType)
-			if err != nil {
-				return err
 			}
 
 			title := flagTitle
@@ -184,6 +185,19 @@ func releaseCreateCmd() *cobra.Command {
 				Draft:         flagDraft,
 				Prerelease:    flagPrerelease,
 				GenerateNotes: flagNotes,
+			}
+
+			switch len(flagRemotes) {
+			case 0:
+			case 1:
+				resolve.SetRemote(flagRemotes[0])
+			default:
+				return createReleaseOnRemotes(cmd, flagRemotes, opts)
+			}
+
+			forge, owner, repoName, _, err := resolve.Repo(flagRepo, flagForgeType)
+			if err != nil {
+				return err
 			}
 
 			release, err := forge.Releases().Create(cmd.Context(), owner, repoName, opts)
@@ -211,7 +225,119 @@ func releaseCreateCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&flagDraft, "draft", false, "Create as draft")
 	cmd.Flags().BoolVar(&flagPrerelease, "prerelease", false, "Mark as prerelease")
 	cmd.Flags().BoolVar(&flagNotes, "generate-notes", false, "Auto-generate release notes")
+	cmd.Flags().StringArrayVar(&flagRemotes, "remote", nil, "Git remote to publish to; repeat to publish to several (default: the usual remote)")
+	_ = cmd.RegisterFlagCompletionFunc("remote", completeRemoteNames)
 	return cmd
+}
+
+type releaseTarget struct {
+	Remote string
+	Forge  forges.Forge
+	Owner  string
+	Repo   string
+	Domain string
+}
+
+type releaseOutcome struct {
+	Remote     string          `json:"remote"`
+	Repository string          `json:"repository"`
+	Release    *forges.Release `json:"release,omitempty"`
+	Error      string          `json:"error,omitempty"`
+}
+
+// resolveReleaseTargets resolves every remote before the first publish, so a typo in a later --remote cannot leave earlier ones half done.
+func resolveReleaseTargets(remotes []string, flagForgeType string) ([]releaseTarget, []string, error) {
+	var (
+		targets []releaseTarget
+		skipped []string
+		seen    = map[string]string{}
+	)
+	for _, name := range remotes {
+		if name == "" {
+			return nil, nil, fmt.Errorf("--remote needs a remote name")
+		}
+	}
+	for _, name := range remotes {
+		resolve.SetRemote(name)
+		forge, owner, repoName, domain, err := resolve.Repo("", flagForgeType)
+		if err != nil {
+			return nil, nil, fmt.Errorf("remote %q: %w", name, err)
+		}
+		key := strings.ToLower(domain + "/" + owner + "/" + repoName)
+		if first, dup := seen[key]; dup {
+			skipped = append(skipped, fmt.Sprintf("skipping remote %q: same repository as %q", name, first))
+			continue
+		}
+		seen[key] = name
+		targets = append(targets, releaseTarget{Remote: name, Forge: forge, Owner: owner, Repo: repoName, Domain: domain})
+	}
+	return targets, skipped, nil
+}
+
+func createReleases(ctx context.Context, targets []releaseTarget, opts forges.CreateReleaseOpts) []releaseOutcome {
+	outcomes := make([]releaseOutcome, 0, len(targets))
+	for _, t := range targets {
+		out := releaseOutcome{Remote: t.Remote, Repository: t.Domain + "/" + repoDisplayName(t.Owner, t.Repo)}
+		release, err := t.Forge.Releases().Create(ctx, t.Owner, t.Repo, opts)
+		if err != nil {
+			out.Error = notSupported(err, "releases").Error()
+		} else {
+			out.Release = release
+		}
+		outcomes = append(outcomes, out)
+	}
+	return outcomes
+}
+
+func releaseOutcomesError(outcomes []releaseOutcome) error {
+	failed := 0
+	for _, o := range outcomes {
+		if o.Error != "" {
+			failed++
+		}
+	}
+	if failed == 0 {
+		return nil
+	}
+	return fmt.Errorf("release failed on %d of %d remotes", failed, len(outcomes))
+}
+
+func createReleaseOnRemotes(cmd *cobra.Command, remotes []string, opts forges.CreateReleaseOpts) error {
+	if flagRepo != "" {
+		return fmt.Errorf("--remote cannot be combined with --repo (-R)")
+	}
+	if flagHost != "" {
+		return fmt.Errorf("--host cannot be combined with several --remote flags: it would send every remote to the same host")
+	}
+	targets, skipped, err := resolveReleaseTargets(remotes, flagForgeType)
+	if err != nil {
+		return err
+	}
+	outcomes := createReleases(cmd.Context(), targets, opts)
+	return printReleaseOutcomes(printer(), os.Stderr, skipped, outcomes)
+}
+
+func printReleaseOutcomes(p *output.Printer, notes io.Writer, skipped []string, outcomes []releaseOutcome) error {
+	for _, note := range skipped {
+		_, _ = fmt.Fprintln(notes, note)
+	}
+	if p.Format == output.JSON {
+		if err := p.PrintJSON(outcomes); err != nil {
+			return err
+		}
+		return releaseOutcomesError(outcomes)
+	}
+	for _, o := range outcomes {
+		if o.Error != "" {
+			_, _ = fmt.Fprintf(p.Out, "%s (%s): failed: %s\n", output.Sanitize(o.Remote), output.Sanitize(o.Repository), output.Sanitize(o.Error))
+			continue
+		}
+		_, _ = fmt.Fprintf(p.Out, "%s (%s): %s %s\n", output.Sanitize(o.Remote), output.Sanitize(o.Repository), output.Sanitize(o.Release.TagName), output.Sanitize(o.Release.Title))
+		if o.Release.HTMLURL != "" {
+			_, _ = fmt.Fprintln(p.Out, o.Release.HTMLURL)
+		}
+	}
+	return releaseOutcomesError(outcomes)
 }
 
 func releaseEditCmd() *cobra.Command {

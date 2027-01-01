@@ -46,7 +46,7 @@ func TestRemoteFlagHelp(t *testing.T) {
 		t.Fatal("remote flag not found")
 	}
 
-	want := "Git remote to use when --repo (-R) is not specified (default from config, otherwise origin)"
+	want := "Git remote to use when --repo (-R) is not specified (default from forge remote set-default, then config, otherwise origin)"
 	if flag.Usage != want {
 		t.Errorf("remote flag help = %q, want %q", flag.Usage, want)
 	}
@@ -56,12 +56,16 @@ func TestRemotePrecedence(t *testing.T) {
 	tests := []struct {
 		name         string
 		configRemote string
+		localRemote  string // forge.remote in the checkout's local git config
 		flagRemote   string
 		wantRepo     string
 	}{
 		{name: "origin fallback", wantRepo: "origin-owner/origin-repo"},
 		{name: "config remote", configRemote: "devrepo", wantRepo: "config-owner/config-repo"},
 		{name: "flag overrides config", configRemote: "devrepo", flagRemote: "fork", wantRepo: "flag-owner/flag-repo"},
+		{name: "local git config alone", localRemote: "fork", wantRepo: "flag-owner/flag-repo"},
+		{name: "local git config overrides config", configRemote: "devrepo", localRemote: "fork", wantRepo: "flag-owner/flag-repo"},
+		{name: "flag overrides local git config", localRemote: "fork", flagRemote: "devrepo", wantRepo: "config-owner/config-repo"},
 	}
 
 	for _, tt := range tests {
@@ -102,6 +106,9 @@ func TestRemotePrecedence(t *testing.T) {
 			repoDir := setupTestRepo(t, server.URL+"/origin-owner/origin-repo.git")
 			mustGit(t, repoDir, "remote", "add", "devrepo", server.URL+"/config-owner/config-repo.git")
 			mustGit(t, repoDir, "remote", "add", "fork", server.URL+"/flag-owner/flag-repo.git")
+			if tt.localRemote != "" {
+				mustGit(t, repoDir, "config", "--local", "forge.remote", tt.localRemote)
+			}
 			t.Chdir(repoDir)
 
 			serverURL, err := url.Parse(server.URL)

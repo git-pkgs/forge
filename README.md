@@ -140,6 +140,8 @@ This tells forge to use the `devrepo` git remote, that the project uses GitLab, 
 
 The `[default]` `remote` setting selects the git remote used when `--remote` is omitted. If neither is set, forge uses `origin`.
 
+To choose a remote for one checkout only, for example `upstream` in a fork, run `forge remote set-default upstream`. It is saved as `forge.remote` in that repository's local git config, so it doesn't affect other contributors or other projects. It overrides the `[default]` `remote` setting, and `--remote` still overrides it. `forge remote set-default --unset` removes it.
+
 For a self-hosted instance served over plain HTTP (a local Forgejo in Docker, say), add `scheme = http` to its section in `~/.config/forge/config`, use `forge auth login --scheme http`, or pass a full URL to `--host`/`FORGE_HOST`:
 
 ```ini
