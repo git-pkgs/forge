@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	forges "github.com/git-pkgs/forge"
+	"github.com/git-pkgs/forge/factory"
 	"github.com/git-pkgs/forge/internal/config"
 )
 
@@ -71,7 +73,9 @@ func TestRemoteList(t *testing.T) {
 	mustGit(t, dir, "remote", "add", "codeberg", "https://codeberg.org/mirror/hello-world.git")
 	mustGit(t, dir, "remote", "add", "glmirror", "https://oauth2:supersecrettoken123@gitlab.example.com/team/hello-world.git")
 	mustGit(t, dir, "remote", "add", "local", setupBareRepo(t))
+	mustGit(t, dir, "remote", "add", "localrel", "repos/team/project.git")
 	mustGit(t, dir, "remote", "add", "rad", "rad://z3gqcJUoA1n9HaHKufZs5FCSGazv5")
+	mustGit(t, dir, "remote", "add", "radauth", "rad://user:secret@host/x")
 	t.Chdir(dir)
 
 	writeRemoteListUserConfig(t, xdg, "[gitlab.example.com]\ntype = gitlab\ntoken = config-secret-token-999\n")
@@ -84,8 +88,10 @@ func TestRemoteList(t *testing.T) {
 	wantPlain := "codeberg\tgitea\tcodeberg.org\tmirror/hello-world\tno\tno\n" +
 		"glmirror\tgitlab\tgitlab.example.com\tteam/hello-world\tno\tyes\n" +
 		"local\tunknown\t-\t-\tno\tno\n" +
+		"localrel\tunknown\t-\t-\tno\tno\n" +
 		"origin\tgithub\tgithub.com\toctocat/hello-world\tyes\tyes\n" +
-		"rad\tradicle\t-\trad:z3gqcJUoA1n9HaHKufZs5FCSGazv5\tno\tno\n"
+		"rad\tradicle\t-\trad:z3gqcJUoA1n9HaHKufZs5FCSGazv5\tno\tno\n" +
+		"radauth\tradicle\t-\t-\tno\tno\n"
 	if plain != wantPlain {
 		t.Errorf("plain output:\n%s\nwant:\n%s", plain, wantPlain)
 	}
@@ -108,25 +114,31 @@ func TestRemoteList(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows := parseRemoteListJSON(t, jsonOut)
-	if len(rows) != 5 {
-		t.Fatalf("expected 5 rows, got %d: %s", len(rows), jsonOut)
+	if len(rows) != 7 {
+		t.Fatalf("expected 7 rows, got %d: %s", len(rows), jsonOut)
 	}
-	origin := rows[3]
+	origin := rows[4]
 	if origin["remote"] != "origin" || origin["forge_type"] != "github" || origin["host"] != "github.com" ||
 		origin["repository"] != "octocat/hello-world" || origin["default"] != true || origin["credentials"] != true {
 		t.Errorf("unexpected origin row: %v", origin)
 	}
-	local := rows[2]
-	if local["host"] != "" || local["repository"] != "" || local["forge_type"] != "unknown" || local["credentials"] != false {
-		t.Errorf("unexpected local remote row: %v", local)
+	for _, i := range []int{2, 3} {
+		local := rows[i]
+		if local["host"] != "" || local["repository"] != "" || local["forge_type"] != "unknown" || local["credentials"] != false {
+			t.Errorf("unexpected local remote row: %v", local)
+		}
 	}
-	rad := rows[4]
+	rad := rows[5]
 	if rad["forge_type"] != "radicle" || rad["repository"] != "rad:z3gqcJUoA1n9HaHKufZs5FCSGazv5" || rad["host"] != "" {
 		t.Errorf("unexpected radicle row: %v", rad)
 	}
+	radauth := rows[6]
+	if radauth["forge_type"] != "radicle" || radauth["repository"] != "" || radauth["host"] != "" {
+		t.Errorf("unexpected radicle userinfo row: %v", radauth)
+	}
 
 	for format, out := range map[string]string{"plain": plain, "table": table, "json": jsonOut} {
-		for _, secret := range []string{"supersecrettoken123", "oauth2", "config-secret-token-999", "env-secret-token-888", "user:"} {
+		for _, secret := range []string{"supersecrettoken123", "oauth2", "config-secret-token-999", "env-secret-token-888", "user:", "secret@host"} {
 			if strings.Contains(out, secret) {
 				t.Errorf("%s output leaked credential material %q:\n%s", format, secret, out)
 			}
@@ -318,4 +330,124 @@ func TestRemoteListEmptyAndOutsideRepo(t *testing.T) {
 			t.Fatal("expected error outside git repository")
 		}
 	})
+}
+
+func TestRemoteListCheckoutDefaultPrecedence(t *testing.T) {
+	setupRemoteListTestEnv(t)
+	dir := setupTestRepo(t, "https://github.com/octocat/hello-world.git")
+	mustGit(t, dir, "remote", "add", "fork", "git@github.com:octocat/fork.git")
+	mustGit(t, dir, "config", "--local", "forge.remote", "fork")
+	t.Chdir(dir)
+	if err := os.WriteFile(filepath.Join(dir, ".forge"), []byte("[default]\nremote = origin\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name     string
+		args     []string
+		wantName string
+	}{
+		{name: "checkout default beats config", args: nil, wantName: "fork"},
+		{name: "flag beats checkout default", args: []string{"--remote", "origin"}, wantName: "origin"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := runRemoteList(t, "json", tc.args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, r := range parseRemoteListJSON(t, out) {
+				want := r["remote"] == tc.wantName
+				if r["default"] != want {
+					t.Errorf("remote %v default = %v, want %v", r["remote"], r["default"], want)
+				}
+			}
+		})
+	}
+}
+
+func TestRemoteListLocalPathWithForgeToken(t *testing.T) {
+	setupRemoteListTestEnv(t)
+	dir := setupTestRepo(t, "https://github.com/octocat/hello-world.git")
+	mustGit(t, dir, "remote", "add", "relrepo", "repos/team/project.git")
+	t.Chdir(dir)
+	t.Setenv("FORGE_TOKEN", "forge-wide-secret")
+
+	out, err := runRemoteList(t, "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, r := range parseRemoteListJSON(t, out) {
+		if r["remote"] != "relrepo" {
+			continue
+		}
+		found = true
+		if r["host"] != "" || r["repository"] != "" || r["forge_type"] != "unknown" || r["credentials"] != false {
+			t.Errorf("unexpected relative local path row: %v", r)
+		}
+	}
+	if !found {
+		t.Fatalf("relrepo row missing: %s", out)
+	}
+	if strings.Contains(out, "forge-wide-secret") {
+		t.Errorf("output leaked FORGE_TOKEN value: %s", out)
+	}
+}
+
+func TestForgeTypeForDomainDefaultForges(t *testing.T) {
+	setupRemoteListTestEnv(t)
+	flagForgeType = ""
+	defaults := factory.DefaultForges(func(string) string { return "" }, nil)
+	for domain := range defaults {
+		if got := forgeTypeForDomain(domain, nil); got == "" || got == string(forges.Unknown) {
+			t.Errorf("forgeTypeForDomain(%q) = %q, want a known forge type", domain, got)
+		}
+	}
+}
+
+func TestRemoteListRemoteNameLeadingDash(t *testing.T) {
+	setupRemoteListTestEnv(t)
+	dir := setupTestRepo(t, "https://github.com/octocat/hello-world.git")
+	mustGit(t, dir, "remote", "add", "--", "-backup", "https://github.com/octocat/backup.git")
+	t.Chdir(dir)
+
+	out, err := runRemoteList(t, "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := parseRemoteListJSON(t, out)
+	if len(rows) != 2 || rows[0]["remote"] != "-backup" || rows[0]["repository"] != "octocat/backup" {
+		t.Errorf("unexpected rows: %s", out)
+	}
+}
+
+func TestRemoteListEscapesCellDelimiters(t *testing.T) {
+	setupRemoteListTestEnv(t)
+	dir := setupTestRepo(t, "https://github.com/owner/repo%09extra%0Aline.git")
+	t.Chdir(dir)
+
+	plain, err := runRemoteList(t, "plain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(plain, "\n") != 1 || strings.Count(plain, "\t") != 5 {
+		t.Errorf("plain output lost row/column boundaries: %q", plain)
+	}
+
+	table, err := runRemoteList(t, "table")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(strings.TrimRight(table, "\n"), "\n") != 1 {
+		t.Errorf("table output spans extra lines: %q", table)
+	}
+
+	jsonOut, err := runRemoteList(t, "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := parseRemoteListJSON(t, jsonOut)
+	if len(rows) != 1 || rows[0]["repository"] != "owner/repo\textra\nline" {
+		t.Errorf("unexpected JSON repository value: %s", jsonOut)
+	}
 }

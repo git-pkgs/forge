@@ -357,6 +357,16 @@ func remoteURL() (name, rawURL string, err error) {
 	return "", "", remoteReadError(remoteName, err)
 }
 
+// SelectedRemoteName returns the name of the git remote selected by the current
+// remote settings and fallback rules, using the same selection as remoteURL.
+func SelectedRemoteName() (string, error) {
+	name, _, err := remoteURL()
+	if err != nil {
+		return "", err
+	}
+	return name, nil
+}
+
 func remoteReadError(name string, err error) error {
 	return fmt.Errorf("reading remote %q (not in a git repo, or remote not configured; use -R or --remote): %w", name, err)
 }
