@@ -386,6 +386,190 @@ func (m *capturingRepoService) BlobURL(repoHTMLURL, ref, path string) string {
 	return repoHTMLURL + "/blob/" + ref + "/" + path
 }
 
+type forkRepoService struct {
+	forges.RepoService
+	forkCalls int
+	result    *forges.Repository
+}
+
+func (m *forkRepoService) Fork(_ context.Context, _, _ string, _ forges.ForkRepoOpts) (*forges.Repository, error) {
+	m.forkCalls++
+	return m.result, nil
+}
+
+func newForkTest(t *testing.T, gitProtocol string) (*forkRepoService, string) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
+	t.Setenv("GIT_TERMINAL_PROMPT", "0")
+
+	dir := t.TempDir()
+	// Never let git find a repository above the test directories: the
+	// system temp dir can sit inside one, and these tests add remotes.
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
+	mustGit(t, dir, "init", "-q")
+	mustGit(t, dir, "remote", "add", "origin", "https://github.com/owner/repo.git")
+	t.Chdir(dir)
+
+	configHome := t.TempDir()
+	if gitProtocol != "" {
+		if err := os.MkdirAll(filepath.Join(configHome, "forge"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		contents := "[default]\ngit_protocol = " + gitProtocol + "\n"
+		if err := os.WriteFile(filepath.Join(configHome, "forge", "config"), []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("XDG_CONFIG_HOME", configHome)
+	t.Setenv("FORGE_HOST", "")
+	config.ResetCache()
+	t.Cleanup(config.ResetCache)
+
+	svc := &forkRepoService{result: &forges.Repository{
+		HTMLURL:  "https://github.com/me/repo",
+		CloneURL: "https://github.com/me/repo.git",
+		SSHURL:   "git@github.com:me/repo.git",
+	}}
+	resolve.SetTestForge(&mockForge{repoService: svc}, "owner", "repo", "github.com")
+	t.Cleanup(resolve.ResetTestForge)
+	flagOutput = "plain"
+	t.Cleanup(func() { flagOutput = "table" })
+	return svc, dir
+}
+
+func runForkCmd(t *testing.T, args ...string) error {
+	t.Helper()
+	resetCmd(rootCmd)
+	t.Cleanup(func() {
+		resetCmd(rootCmd)
+		rootCmd.SetArgs(nil)
+		rootCmd.SetOut(nil)
+		rootCmd.SetErr(nil)
+	})
+	rootCmd.SetOut(io.Discard)
+	rootCmd.SetErr(io.Discard)
+	rootCmd.SetArgs(append([]string{"repo", "fork", "owner/repo"}, args...))
+	_, err := captureStdout(t, rootCmd.Execute)
+	return err
+}
+
+func TestRepoForkAddRemote(t *testing.T) {
+	svc, dir := newForkTest(t, "")
+
+	if err := runForkCmd(t, "--add-remote", "fork"); err != nil {
+		t.Fatalf("repo fork --add-remote: %v", err)
+	}
+	if svc.forkCalls != 1 {
+		t.Errorf("Fork calls = %d, want 1", svc.forkCalls)
+	}
+	if got := gitOutput(t, dir, "remote", "get-url", "fork"); got != "https://github.com/me/repo.git" {
+		t.Errorf("fork remote = %q, want the https clone URL", got)
+	}
+	if got := gitOutput(t, dir, "remote", "get-url", "origin"); got != "https://github.com/owner/repo.git" {
+		t.Errorf("origin = %q, want it left alone", got)
+	}
+}
+
+func TestRepoForkAddRemoteUsesTheConfiguredProtocol(t *testing.T) {
+	_, dir := newForkTest(t, "ssh")
+
+	if err := runForkCmd(t, "--add-remote", "fork"); err != nil {
+		t.Fatalf("repo fork --add-remote: %v", err)
+	}
+	if got := gitOutput(t, dir, "remote", "get-url", "fork"); got != "git@github.com:me/repo.git" {
+		t.Errorf("fork remote = %q, want the ssh URL", got)
+	}
+}
+
+func TestRepoForkWithoutAddRemoteAddsNothing(t *testing.T) {
+	svc, dir := newForkTest(t, "")
+
+	if err := runForkCmd(t); err != nil {
+		t.Fatalf("repo fork: %v", err)
+	}
+	if svc.forkCalls != 1 {
+		t.Errorf("Fork calls = %d, want 1", svc.forkCalls)
+	}
+	if got := gitOutput(t, dir, "remote"); got != "origin" {
+		t.Errorf("remotes = %q, want only origin", got)
+	}
+}
+
+func TestRepoForkAddRemoteChecksTheNameBeforeForking(t *testing.T) {
+	for _, tt := range []struct{ name, remote, want string }{
+		{name: "existing remote", remote: "origin", want: `remote "origin" already exists`},
+		{name: "empty name", remote: "", want: "must not be empty"},
+		{name: "option-like name", remote: "-f", want: "must not start with"},
+		{name: "name with a space", remote: "my fork", want: "not a valid remote name"},
+		{name: "name ending in .lock", remote: "x.lock", want: "not a valid remote name"},
+		{name: "name with two dots", remote: "a..b", want: "not a valid remote name"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			svc, dir := newForkTest(t, "")
+			err := runForkCmd(t, "--add-remote", tt.remote)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error = %v, want it to contain %q", err, tt.want)
+			}
+			if svc.forkCalls != 0 {
+				t.Errorf("Fork calls = %d, want 0: the fork must not be requested", svc.forkCalls)
+			}
+			if got := gitOutput(t, dir, "remote", "get-url", "origin"); got != "https://github.com/owner/repo.git" {
+				t.Errorf("origin = %q, want it left alone", got)
+			}
+		})
+	}
+}
+
+func TestRepoForkAddRemoteOutsideARepository(t *testing.T) {
+	svc, _ := newForkTest(t, "")
+	t.Chdir(t.TempDir())
+
+	err := runForkCmd(t, "--add-remote", "fork")
+	if err == nil || !strings.Contains(err.Error(), "git repository") {
+		t.Fatalf("error = %v, want it to say a git repository is needed", err)
+	}
+	if svc.forkCalls != 0 {
+		t.Errorf("Fork calls = %d, want 0", svc.forkCalls)
+	}
+}
+
+func TestRepoForkAddRemoteExcludesClone(t *testing.T) {
+	svc, _ := newForkTest(t, "")
+	if err := runForkCmd(t, "--clone", "--add-remote", "fork"); err == nil {
+		t.Fatal("expected an error when --clone and --add-remote are both given")
+	}
+	if svc.forkCalls != 0 {
+		t.Errorf("Fork calls = %d, want 0", svc.forkCalls)
+	}
+}
+
+func TestRepoForkAddRemoteWithJSONOutput(t *testing.T) {
+	_, dir := newForkTest(t, "")
+	if err := runForkCmd(t, "--output", "json", "--add-remote", "fork"); err != nil {
+		t.Fatalf("repo fork --output json --add-remote: %v", err)
+	}
+	if got := gitOutput(t, dir, "remote", "get-url", "fork"); got != "https://github.com/me/repo.git" {
+		t.Errorf("fork remote = %q, want it added with JSON output too", got)
+	}
+}
+
+func TestRepoForkAddRemoteReportsTheForkWhenItCannotBeAdded(t *testing.T) {
+	svc, dir := newForkTest(t, "")
+	svc.result = &forges.Repository{HTMLURL: "https://github.com/me/repo"}
+
+	err := runForkCmd(t, "--add-remote", "fork")
+	if err == nil || !strings.Contains(err.Error(), "https://github.com/me/repo") {
+		t.Fatalf("error = %v, want it to give the fork's URL", err)
+	}
+	if got := gitOutput(t, dir, "remote"); got != "origin" {
+		t.Errorf("remotes = %q, want only origin", got)
+	}
+}
+
 func TestCloneRemoteFlags(t *testing.T) {
 	tests := []struct {
 		name     string

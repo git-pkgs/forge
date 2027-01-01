@@ -163,6 +163,21 @@ func RefExists(ctx context.Context, dir, ref string) bool {
 	return err == nil
 }
 
+// AddRemote adds a remote called name that points at url.
+func AddRemote(ctx context.Context, dir, name, url string) error {
+	_, err := runGit(ctx, dir, "remote", "add", "--", name, url)
+	return err
+}
+
+// CheckRemoteName reports whether name can be used as a remote name. Git names
+// remote-tracking refs refs/remotes/<name>/..., so the same ref-name rules apply.
+func CheckRemoteName(ctx context.Context, name string) error {
+	if _, err := runGit(ctx, "", "check-ref-format", "refs/remotes/"+name+"/x"); err != nil {
+		return fmt.Errorf("%q is not a valid remote name", name)
+	}
+	return nil
+}
+
 // defaultRemoteKey is the local git config key holding the checkout's default remote.
 const defaultRemoteKey = "forge.remote"
 
