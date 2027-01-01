@@ -23,6 +23,8 @@ func init() {
 	rootCmd.AddCommand(authCmd)
 	authCmd.AddCommand(authLoginCmd())
 	authCmd.AddCommand(authStatusCmd())
+	authCmd.AddCommand(authGitCredentialCmd())
+	authCmd.AddCommand(authSetupGitCmd())
 }
 
 func authLoginCmd() *cobra.Command {
