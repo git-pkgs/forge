@@ -189,7 +189,6 @@ func releaseCreateCmd() *cobra.Command {
 			switch len(flagRemotes) {
 			case 0:
 			case 1:
-				// A single remote behaves exactly like the global --remote did.
 				resolve.SetRemote(flagRemotes[0])
 			default:
 				return createReleaseOnRemotes(cmd, flagRemotes, opts)
@@ -317,7 +316,6 @@ func createReleaseOnRemotes(cmd *cobra.Command, remotes []string, opts forges.Cr
 	return printReleaseOutcomes(printer(), os.Stderr, skipped, outcomes)
 }
 
-// printReleaseOutcomes writes the notes to notes, then the outcomes to p.Out, and returns the error for any failed remote.
 func printReleaseOutcomes(p *output.Printer, notes io.Writer, skipped []string, outcomes []releaseOutcome) error {
 	for _, note := range skipped {
 		_, _ = fmt.Fprintln(notes, note)
