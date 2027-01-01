@@ -29,6 +29,7 @@ forge ci list
 forge ci log 67890
 forge branch list
 forge remote status
+forge remote add codeberg codeberg.org/OWNER/REPO
 forge remote list
 forge label list
 forge webhook add --url https://example.com/hook -e push -e pull_request
@@ -140,6 +141,8 @@ This tells forge to use the `devrepo` git remote, that the project uses GitLab, 
 
 The `[default]` `remote` setting selects the git remote used when `--remote` is omitted. If neither is set, forge uses `origin`.
 
+To choose a remote for one checkout only, for example `upstream` in a fork, run `forge remote set-default upstream`. It is saved as `forge.remote` in that repository's local git config, so it doesn't affect other contributors or other projects. It overrides the `[default]` `remote` setting, and `--remote` still overrides it. `forge remote set-default --unset` removes it.
+
 For a self-hosted instance served over plain HTTP (a local Forgejo in Docker, say), add `scheme = http` to its section in `~/.config/forge/config`, use `forge auth login --scheme http`, or pass a full URL to `--host`/`FORGE_HOST`:
 
 ```ini
@@ -165,15 +168,16 @@ The command reads local tracking refs without fetching. Run
 
 `forge remote list` shows each Git remote's forge type, host and repository
 (`owner/repo`, or a Radicle repository ID), marks the default remote that forge
-commands use (`--remote`, then `[default] remote` in config, then `origin`, with
-`rad` as the fallback when `origin` is absent and the default is unchosen), and
-shows whether credentials are configured for each host (`CREDENTIALS` column,
-`credentials` in JSON).
+commands use (`--remote`, then `forge remote set-default` for this checkout,
+then `[default] remote` in config, then `origin`, with `rad` as the fallback
+when `origin` is absent and the default is unchosen), and shows whether
+credentials are configured for each host (`CREDENTIALS` column, `credentials`
+in JSON).
 
 Forge types come from `--forge-type`, the domain's `type` setting, or built-in
 public hosts without contacting servers; other hosts show `unknown` unless
 configured. `CREDENTIALS` checks environment tokens, config `token` and
-`token-cmd` (by presence — the command is not run). Remotes whose URL is not a
+`token-cmd` (by presence, the command is not run). Remotes whose URL is not a
 forge `owner/repo` URL, such as local paths, show `-` for host and repository in
 table and plain output (empty strings in JSON). URLs and token values are never
 printed, so credentials embedded in remote URLs are not exposed. Pass

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -87,7 +88,7 @@ branch matches the current git branch.`,
 					return fmt.Errorf("invalid PR number: %s", args[0])
 				}
 			} else {
-				number, err = findPRForCurrentBranch(cmd.Context(), forge, owner, repoName)
+				number, err = findPRForCurrentBranch(cmd.Context(), forge, domain, owner, repoName)
 				if err != nil {
 					return err
 				}
@@ -277,17 +278,18 @@ func prListCmd() *cobra.Command {
 
 func prCreateCmd() *cobra.Command {
 	var (
-		flagTitle     string
-		flagBody      string
-		flagHead      string
-		flagBase      string
-		flagDraft     bool
-		flagFill      bool
-		flagPush      bool
-		flagReviewers []string
-		flagAssignees []string
-		flagLabels    []string
-		flagMilestone string
+		flagTitle      string
+		flagBody       string
+		flagHead       string
+		flagBase       string
+		flagDraft      bool
+		flagFill       bool
+		flagPush       bool
+		flagPushRemote string
+		flagReviewers  []string
+		flagAssignees  []string
+		flagLabels     []string
+		flagMilestone  string
 	)
 
 	cmd := &cobra.Command{
@@ -297,6 +299,9 @@ func prCreateCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if flagPush && resolve.ReadOnly() {
 				return fmt.Errorf("--push cannot be used in read-only mode")
+			}
+			if flagPushRemote != "" && !flagPush {
+				return fmt.Errorf("--push-remote requires --push")
 			}
 			if flagTitle == "" && !flagFill {
 				return fmt.Errorf("--title is required")
@@ -343,7 +348,22 @@ func prCreateCmd() *cobra.Command {
 			}
 
 			localHead := flagHead
+			pushRemote := flagPushRemote
+			if pushRemote == "" {
+				pushRemote = resolve.RemoteName()
+			}
 			if flagPush {
+				// Only an explicit --push-remote fills in the head owner; with the
+				// default remote an unqualified fork head is still rejected below.
+				if flagPushRemote != "" {
+					if err := requireRemote(cmd.Context(), flagPushRemote); err != nil {
+						return err
+					}
+					flagHead, err = headForPushRemote(cmd.Context(), pushRemote, owner, flagHead, supportsQualifiedHeads)
+					if err != nil {
+						return err
+					}
+				}
 				headOwner, localBranch, err := splitPRHead(flagHead)
 				if err != nil {
 					return err
@@ -351,10 +371,10 @@ func prCreateCmd() *cobra.Command {
 				if headOwner != "" && !supportsQualifiedHeads {
 					return fmt.Errorf("qualified head %q is not supported by this forge; fork pushes require GitHub or Gitea", flagHead)
 				}
-				if err := validatePushRemote(cmd.Context(), domain, owner, repoName, headOwner, localBranch, supportsQualifiedHeads); err != nil {
+				if err := validatePushRemote(cmd.Context(), pushRemote, domain, owner, repoName, headOwner, localBranch, supportsQualifiedHeads); err != nil {
 					return err
 				}
-				if err := git.PushBranch(cmd.Context(), "", resolve.RemoteName(), localBranch); err != nil {
+				if err := git.PushBranch(cmd.Context(), "", pushRemote, localBranch); err != nil {
 					return fmt.Errorf("pushing head branch: %w", err)
 				}
 				// Skip forks: the poll probes the target repo, where a fork-pushed branch never appears.
@@ -405,6 +425,8 @@ func prCreateCmd() *cobra.Command {
 	cmd.Flags().BoolVarP(&flagDraft, "draft", "d", false, "Create as draft")
 	cmd.Flags().BoolVarP(&flagFill, "fill", "f", false, "Fill title and body from commits; head defaults to the current branch and base to the default branch")
 	cmd.Flags().BoolVar(&flagPush, "push", false, "Push the head branch before creating the PR")
+	cmd.Flags().StringVar(&flagPushRemote, "push-remote", "", "Git remote to push the head branch to (default: the --remote choice); requires --push")
+	_ = cmd.RegisterFlagCompletionFunc("push-remote", completeRemoteNames)
 	cmd.Flags().StringSliceVarP(&flagReviewers, "reviewer", "r", nil, "Request a reviewer")
 	cmd.Flags().StringSliceVarP(&flagAssignees, "assignee", "a", nil, "Assign to a user")
 	cmd.Flags().StringSliceVarP(&flagLabels, "label", "l", nil, "Add a label")
@@ -509,8 +531,36 @@ func splitPRHead(head string) (owner, branch string, err error) {
 	return owner, branch, nil
 }
 
-func validatePushRemote(ctx context.Context, domain, owner, repo, headOwner, branch string, supportsQualifiedHeads bool) error {
-	remote := resolve.RemoteName()
+// headForPushRemote prefixes a bare branch head with the push remote's owner when
+// that owner differs from the target's and the forge accepts OWNER:BRANCH heads.
+func headForPushRemote(ctx context.Context, remote, owner, head string, supportsQualifiedHeads bool) (string, error) {
+	if !supportsQualifiedHeads {
+		return head, nil
+	}
+	headOwner, _, err := splitPRHead(head)
+	if err != nil || headOwner != "" {
+		return head, err
+	}
+	_, pushOwner, _, err := resolve.PushRemoteRepo(ctx, remote)
+	if err != nil || strings.EqualFold(pushOwner, owner) {
+		return head, nil
+	}
+	return pushOwner + ":" + head, nil
+}
+
+// requireRemote fails when the repository has no remote called name.
+func requireRemote(ctx context.Context, name string) error {
+	remotes, err := git.Remotes(ctx, "")
+	if err != nil {
+		return fmt.Errorf("listing remotes: %w", err)
+	}
+	if !slices.Contains(remotes, name) {
+		return fmt.Errorf("no remote named %q", name)
+	}
+	return nil
+}
+
+func validatePushRemote(ctx context.Context, remote, domain, owner, repo, headOwner, branch string, supportsQualifiedHeads bool) error {
 	pushDomain, pushOwner, pushRepo, err := resolve.PushRemoteRepo(ctx, remote)
 	if err != nil {
 		// Local-path remotes cannot be mapped to a forge repository, but Git can
@@ -865,7 +915,7 @@ The argument can be a PR number or a full URL:
 			// Cache the PR number for the branch only after a successful
 			// checkout, so a failed checkout doesn't leave a stale entry.
 			if !flagDetach {
-				_ = git.SetPRNumber(ctx, "", localBranch, number)
+				_ = git.SetPRNumber(ctx, "", localBranch, number, prRepoKey(domain, owner, repoName))
 				if pr.Base.Ref != "" {
 					_ = git.SetBaseBranch(ctx, "", localBranch, pr.Base.Ref)
 				}
@@ -1028,7 +1078,30 @@ func gitCheckout(ctx context.Context, remote, remoteRef, localBranch string, det
 	return resetCmd.Run()
 }
 
-func findPRForCurrentBranch(ctx context.Context, f forges.Forge, owner, repo string) (int, error) {
+// prRepoKey identifies a repository for the cached PR number, matched without
+// regard to case like the other remote comparisons.
+func prRepoKey(domain, owner, repo string) string {
+	return strings.ToLower(domain + "/" + owner + "/" + repo)
+}
+
+// cachedPRIsFor reports whether a cached PR number was recorded for the given
+// repository. A number cached before the repository was recorded can't be
+// checked, so it is not trusted and the caller looks the PR up again.
+func cachedPRIsFor(cached git.CachedPR, domain, owner, repo string) bool {
+	want := prRepoKey(domain, owner, repo)
+	switch {
+	case cached.Repo != "":
+		return strings.EqualFold(cached.Repo, want)
+	case cached.Remote != "":
+		// A gh refs/pull ref names no repository, so use the one the branch's
+		// remote points at.
+		d, o, r, err := resolve.FetchRemoteRepo(cached.Remote)
+		return err == nil && prRepoKey(d, o, r) == want
+	}
+	return false
+}
+
+func findPRForCurrentBranch(ctx context.Context, f forges.Forge, domain, owner, repo string) (int, error) {
 	localBranch, err := git.CurrentBranch(ctx, "")
 	if err != nil {
 		return 0, fmt.Errorf("%w (not in a git repository?)", err)
@@ -1037,9 +1110,9 @@ func findPRForCurrentBranch(ctx context.Context, f forges.Forge, owner, repo str
 		return 0, fmt.Errorf("not on a branch (detached HEAD state)")
 	}
 
-	// Check cache first (set by 'pr checkout')
-	if n, err := git.GetPRNumber(ctx, "", localBranch); err == nil {
-		return n, nil
+	// Reuse the cached number only when it was cached for this repository.
+	if cached, err := git.GetCachedPR(ctx, "", localBranch); err == nil && cachedPRIsFor(cached, domain, owner, repo) {
+		return cached.Number, nil
 	}
 
 	// If that yields nothing, fall back to API query. This API call is really
@@ -1088,7 +1161,7 @@ func findPRForCurrentBranch(ctx context.Context, f forges.Forge, owner, repo str
 		if pr.State == "open" {
 			// Store the PR number into local git config so that the next 'forge
 			// pr view' call is a lot faster.
-			_ = git.SetPRNumber(ctx, "", localBranch, pr.Number)
+			_ = git.SetPRNumber(ctx, "", localBranch, pr.Number, prRepoKey(domain, owner, repo))
 			return pr.Number, nil
 		}
 	}
