@@ -512,9 +512,13 @@ func repoForkCmd() *cobra.Command {
 }
 
 func repoCloneCmd() *cobra.Command {
-	return &cobra.Command{
+	var flagRemoteName string
+
+	cmd := &cobra.Command{
 		Use:   "clone <OWNER/REPO> [PATH] [-- <gitflags>...]",
 		Short: "Clone a repository locally",
+		Example: `  forge repo clone owner/repo --remote-name github
+  forge repo clone owner/repo -- --depth 1`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dashIdx := cmd.ArgsLenAtDash()
 			positional := len(args)
@@ -538,6 +542,11 @@ func repoCloneCmd() *cobra.Command {
 				gitFlags = args[dashIdx:]
 			}
 
+			gitFlags, err := cloneRemoteFlags(flagRemoteName, cmd.Flags().Changed("remote-name"), gitFlags)
+			if err != nil {
+				return err
+			}
+
 			forge, owner, repoName, domain, err := resolve.Repo(repoArg, flagForgeType)
 			if err != nil {
 				return err
@@ -559,6 +568,9 @@ func repoCloneCmd() *cobra.Command {
 			return cloneCmd.Run()
 		},
 	}
+
+	cmd.Flags().StringVar(&flagRemoteName, "remote-name", "", "Name the remote NAME instead of origin (same as git clone --origin)")
+	return cmd
 }
 
 func repoForksCmd() *cobra.Command {
@@ -780,4 +792,87 @@ func checkNewRemoteName(ctx context.Context, name string) error {
 		return fmt.Errorf("remote %q already exists", name)
 	}
 	return nil
+}
+
+// cloneValueFlags are the git clone options that take their value as the next
+// argument, so that value is not mistaken for an option of its own.
+var cloneValueFlags = map[string]bool{
+	"-b": true, "--branch": true,
+	"-c": true, "--config": true,
+	"-j": true, "--jobs": true,
+	"-u": true, "--upload-pack": true,
+	"--depth": true, "--reference": true, "--reference-if-able": true,
+	"--separate-git-dir": true, "--template": true, "--filter": true,
+	"--server-option": true, "--shallow-since": true, "--shallow-exclude": true,
+	"--bundle-uri": true, "--ref-format": true, "--revision": true,
+}
+
+// cloneOriginFlag returns the remote name git clone would use from -o or
+// --origin (or an abbreviation such as --o), and whether there was one. Git
+// uses the last one given.
+func cloneOriginFlag(gitFlags []string) (string, bool) {
+	var (
+		last  string
+		found bool
+	)
+	for i := 0; i < len(gitFlags); i++ {
+		f := gitFlags[i]
+		switch {
+		case f == "--":
+			return last, found
+		case strings.HasPrefix(f, "--"):
+			name, value, hasValue := strings.Cut(f, "=")
+			if len(name) >= len("--o") && strings.HasPrefix("--origin", name) {
+				if !hasValue {
+					if i+1 >= len(gitFlags) {
+						return last, found
+					}
+					i++
+					value = gitFlags[i]
+				}
+				last, found = value, true
+			} else if !hasValue && cloneValueFlags[name] {
+				i++
+			}
+		case strings.HasPrefix(f, "-") && len(f) > 1:
+			// A cluster of short flags: -o and the flags that take a value
+			// consume the rest of the argument, or the next one if nothing follows.
+			for j := 1; j < len(f); j++ {
+				letter := "-" + string(f[j])
+				if f[j] != 'o' && !cloneValueFlags[letter] {
+					continue
+				}
+				value := f[j+1:]
+				if value == "" {
+					if i+1 >= len(gitFlags) {
+						return last, found
+					}
+					i++
+					value = gitFlags[i]
+				}
+				if f[j] == 'o' {
+					last, found = value, true
+				}
+				break
+			}
+		}
+	}
+	return last, found
+}
+
+// cloneRemoteFlags passes the name as --origin=NAME so git reads an option-like value as the remote name.
+func cloneRemoteFlags(name string, nameSet bool, gitFlags []string) ([]string, error) {
+	if !nameSet {
+		return gitFlags, nil
+	}
+	if name == "" {
+		return nil, fmt.Errorf("--remote-name must not be empty")
+	}
+	if given, ok := cloneOriginFlag(gitFlags); ok {
+		if given != name {
+			return nil, fmt.Errorf("conflicting remote names %q and %q: --remote-name and the git flags name different remotes", name, given)
+		}
+		return gitFlags, nil
+	}
+	return append([]string{"--origin=" + name}, gitFlags...), nil
 }

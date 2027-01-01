@@ -555,7 +555,7 @@ func TestValidatePushRemoteAllowsRenamedQualifiedFork(t *testing.T) {
 	resolve.SetRemote("fork")
 	t.Cleanup(func() { resolve.SetRemote("origin") })
 
-	err := validatePushRemote(context.Background(), "github.com", "upstream", "repo", "forkowner", "feature", true)
+	err := validatePushRemote(context.Background(), resolve.RemoteName(), "github.com", "upstream", "repo", "forkowner", "feature", true)
 	if err != nil {
 		t.Fatalf("validatePushRemote: %v", err)
 	}
@@ -573,7 +573,7 @@ func TestValidatePushRemoteRejectsQualifiedSameOwnerDifferentRepo(t *testing.T) 
 	resolve.SetRemote("other")
 	t.Cleanup(func() { resolve.SetRemote("origin") })
 
-	err := validatePushRemote(context.Background(), "github.com", "acme", "base", "acme", "feature", true)
+	err := validatePushRemote(context.Background(), resolve.RemoteName(), "github.com", "acme", "base", "acme", "feature", true)
 	if err == nil || !strings.Contains(err.Error(), "repository \"other\" does not match target repository \"base\"") {
 		t.Fatalf("validatePushRemote error = %v, want repository-mismatch error", err)
 	}
@@ -1105,5 +1105,158 @@ func TestWaitForPushedBranch(t *testing.T) {
 				t.Errorf("calls = %d, want %d", stub.calls, tt.wantCall)
 			}
 		})
+	}
+}
+
+func TestPRCreatePushRemoteChoosesWhereThePushGoes(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+
+	dir := t.TempDir()
+	baseDir := filepath.Join(t.TempDir(), "base.git")
+	forkDir := filepath.Join(t.TempDir(), "fork.git")
+	t.Chdir(dir)
+	mustGit(t, "", "init", "--bare", "-q", baseDir)
+	mustGit(t, "", "init", "--bare", "-q", forkDir)
+	mustGit(t, dir, "init", "-q")
+	mustGit(t, dir, "config", "user.email", "test@test.com")
+	mustGit(t, dir, "config", "user.name", "Test")
+	if err := os.WriteFile(filepath.Join(dir, "README"), []byte("test\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, dir, "add", "README")
+	mustGit(t, dir, "commit", "-q", "-m", "initial commit")
+	mustGit(t, dir, "checkout", "-q", "-b", "feature")
+	mustGit(t, dir, "remote", "add", "upstream", baseDir)
+	mustGit(t, dir, "remote", "add", "fork", forkDir)
+
+	prs := &mockPRService{
+		createResult: &forges.PullRequest{Number: 1, HTMLURL: "https://example.com/pulls/1", Base: forges.PRBranch{Ref: "main"}},
+	}
+	resolve.SetTestForge(&mockForge{prService: prs, commitService: &stubCommits{errs: []error{nil}}}, "owner", "repo", "example.com")
+	t.Cleanup(resolve.ResetTestForge)
+	resolve.SetRemote("upstream")
+	t.Cleanup(func() { resolve.SetRemote("origin") })
+
+	cmd := prCreateCmd()
+	cmd.SetArgs([]string{"--title", "Test PR", "--head", "feature", "--push", "--push-remote", "fork"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("pr create: %v", err)
+	}
+
+	localSHA := gitOutput(t, dir, "rev-parse", "refs/heads/feature")
+	if got := gitOutput(t, "", "--git-dir", forkDir, "rev-parse", "refs/heads/feature"); got != localSHA {
+		t.Errorf("fork branch SHA = %q, want %q", got, localSHA)
+	}
+	if out, err := exec.Command("git", "--git-dir", baseDir, "rev-parse", "--verify", "-q", "refs/heads/feature").CombinedOutput(); err == nil {
+		t.Errorf("the branch was also pushed to the --remote repository: %s", out)
+	}
+}
+
+func TestPRCreatePushRemoteRequiresPush(t *testing.T) {
+	cmd := prCreateCmd()
+	cmd.SetArgs([]string{"--title", "Test PR", "--head", "feature", "--push-remote", "fork"})
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "--push-remote requires --push") {
+		t.Fatalf("pr create error = %v, want the --push requirement", err)
+	}
+}
+
+func TestPRCreatePushRemoteUnknownRemote(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+
+	dir := t.TempDir()
+	t.Chdir(dir)
+	mustGit(t, dir, "init", "-q")
+	mustGit(t, dir, "remote", "add", "upstream", "https://github.com/owner/repo.git")
+
+	prs := &mockPRService{qualifiedHeads: true}
+	resolve.SetTestForge(&mockForge{prService: prs}, "owner", "repo", "github.com")
+	t.Cleanup(resolve.ResetTestForge)
+	resolve.SetRemote("upstream")
+	t.Cleanup(func() { resolve.SetRemote("origin") })
+
+	cmd := prCreateCmd()
+	cmd.SetArgs([]string{"--title", "Test PR", "--head", "feature", "--push", "--push-remote", "nope"})
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), `no remote named "nope"`) {
+		t.Fatalf("pr create error = %v, want it to name the unknown remote", err)
+	}
+	if prs.createCalls != 0 {
+		t.Fatalf("Create calls = %d, want 0", prs.createCalls)
+	}
+}
+
+func TestHeadForPushRemote(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+
+	dir := t.TempDir()
+	t.Chdir(dir)
+	mustGit(t, dir, "init", "-q")
+	mustGit(t, dir, "remote", "add", "upstream", "https://github.com/owner/repo.git")
+	mustGit(t, dir, "remote", "add", "fork", "https://github.com/forkowner/repo.git")
+	mustGit(t, dir, "remote", "add", "local", t.TempDir())
+
+	tests := []struct {
+		name      string
+		remote    string
+		head      string
+		qualified bool
+		want      string
+	}{
+		{name: "fork owner becomes the head owner", remote: "fork", head: "feature", qualified: true, want: "forkowner:feature"},
+		{name: "same owner keeps the plain head", remote: "upstream", head: "feature", qualified: true, want: "feature"},
+		{name: "explicit qualified head is kept", remote: "fork", head: "someone:feature", qualified: true, want: "someone:feature"},
+		{name: "forge without qualified heads keeps the head", remote: "fork", head: "feature", qualified: false, want: "feature"},
+		{name: "local path remote keeps the head", remote: "local", head: "feature", qualified: true, want: "feature"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := headForPushRemote(context.Background(), tt.remote, "owner", tt.head, tt.qualified)
+			if err != nil {
+				t.Fatalf("headForPushRemote: %v", err)
+			}
+			if got != tt.want {
+				t.Errorf("head = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestPRCreatePushRemoteFillsInTheForkOwner(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	t.Setenv("GIT_TERMINAL_PROMPT", "0")
+
+	dir := fillRepo(t, []string{"Feature change"})
+	t.Chdir(dir)
+	// Nothing listens on this port, so the push fails at once. What matters is
+	// that the checks accept the fork head instead of asking for --head.
+	mustGit(t, dir, "remote", "add", "upstream", "https://127.0.0.1:1/owner/repo.git")
+	mustGit(t, dir, "remote", "add", "fork", "https://127.0.0.1:1/forkowner/repo.git")
+
+	prs := &mockPRService{qualifiedHeads: true}
+	resolve.SetTestForge(&mockForge{prService: prs}, "owner", "repo", "127.0.0.1:1")
+	t.Cleanup(resolve.ResetTestForge)
+	resolve.SetRemote("upstream")
+	t.Cleanup(func() { resolve.SetRemote("origin") })
+
+	cmd := prCreateCmd()
+	cmd.SetArgs([]string{"--title", "Test PR", "--head", "feature", "--push", "--push-remote", "fork"})
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "pushing head branch") {
+		t.Fatalf("pr create error = %v, want the push to be attempted", err)
+	}
+	if strings.Contains(err.Error(), "use --head") {
+		t.Fatalf("pr create error = %v, want the fork owner filled in", err)
+	}
+	if prs.createCalls != 0 {
+		t.Fatalf("Create calls = %d, want 0 after the failed push", prs.createCalls)
 	}
 }

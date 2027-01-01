@@ -172,7 +172,7 @@ func (s *giteaIssueService) Create(ctx context.Context, owner, repo string, opts
 		gOpts.Labels = ids
 	}
 	if opts.Milestone != "" {
-		id, err := resolveMilestoneID(s.client, owner, repo, opts.Milestone)
+		id, err := resolveMilestoneID(ctx, s.client, owner, repo, opts.Milestone)
 		if err != nil {
 			return nil, fmt.Errorf("resolving milestone: %w", err)
 		}
@@ -204,7 +204,7 @@ func (s *giteaIssueService) Update(ctx context.Context, owner, repo string, numb
 		changed = true
 	}
 	if opts.Milestone != nil {
-		id, err := resolveMilestoneID(s.client, owner, repo, *opts.Milestone)
+		id, err := resolveMilestoneID(ctx, s.client, owner, repo, *opts.Milestone)
 		if err != nil {
 			return nil, fmt.Errorf("resolving milestone: %w", err)
 		}
