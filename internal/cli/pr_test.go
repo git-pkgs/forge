@@ -831,12 +831,12 @@ func TestFindPRForCurrentBranch(t *testing.T) {
 	t.Cleanup(resolve.ResetTestForge)
 
 	ctx := context.Background()
-	forge, owner, repo, _, err := resolve.Repo("", "")
+	forge, owner, repo, domain, err := resolve.Repo("", "")
 	if err != nil {
 		t.Fatalf("resolve.Repo: %v", err)
 	}
 
-	n, err := findPRForCurrentBranch(ctx, forge, owner, repo)
+	n, err := findPRForCurrentBranch(ctx, forge, domain, owner, repo)
 	if err != nil {
 		t.Fatalf("findPRForCurrentBranch: %v", err)
 	}
@@ -845,12 +845,12 @@ func TestFindPRForCurrentBranch(t *testing.T) {
 	}
 
 	// The PR number should now be cached
-	cached, err := git.GetPRNumber(ctx, "", "feature")
+	cached, err := git.GetCachedPR(ctx, "", "feature")
 	if err != nil {
-		t.Fatalf("git.GetPRNumber after find: %v", err)
+		t.Fatalf("git.GetCachedPR after find: %v", err)
 	}
-	if cached != 99 {
-		t.Errorf("cached PR = %d, want 99", cached)
+	if cached.Number != 99 {
+		t.Errorf("cached PR = %d, want 99", cached.Number)
 	}
 }
 
@@ -901,12 +901,12 @@ func TestFindPRForCurrentBranch_OpenWinsOverClosed(t *testing.T) {
 	t.Cleanup(resolve.ResetTestForge)
 
 	ctx := context.Background()
-	forge, owner, repo, _, err := resolve.Repo("", "")
+	forge, owner, repo, domain, err := resolve.Repo("", "")
 	if err != nil {
 		t.Fatalf("resolve.Repo: %v", err)
 	}
 
-	n, err := findPRForCurrentBranch(ctx, forge, owner, repo)
+	n, err := findPRForCurrentBranch(ctx, forge, domain, owner, repo)
 	if err != nil {
 		t.Fatalf("findPRForCurrentBranch: %v", err)
 	}
@@ -915,12 +915,12 @@ func TestFindPRForCurrentBranch_OpenWinsOverClosed(t *testing.T) {
 	}
 
 	// The open PR should be cached
-	cached, err := git.GetPRNumber(ctx, "", "feature")
+	cached, err := git.GetCachedPR(ctx, "", "feature")
 	if err != nil {
-		t.Fatalf("git.GetPRNumber after find: %v", err)
+		t.Fatalf("git.GetCachedPR after find: %v", err)
 	}
-	if cached != 99 {
-		t.Errorf("cached PR = %d, want 99", cached)
+	if cached.Number != 99 {
+		t.Errorf("cached PR = %d, want 99", cached.Number)
 	}
 }
 
@@ -964,12 +964,12 @@ func TestFindPRForCurrentBranch_ClosedPRNotCached(t *testing.T) {
 	t.Cleanup(resolve.ResetTestForge)
 
 	ctx := context.Background()
-	forge, owner, repo, _, err := resolve.Repo("", "")
+	forge, owner, repo, domain, err := resolve.Repo("", "")
 	if err != nil {
 		t.Fatalf("resolve.Repo: %v", err)
 	}
 
-	n, err := findPRForCurrentBranch(ctx, forge, owner, repo)
+	n, err := findPRForCurrentBranch(ctx, forge, domain, owner, repo)
 	if err != nil {
 		t.Fatalf("findPRForCurrentBranch: %v", err)
 	}
@@ -977,10 +977,10 @@ func TestFindPRForCurrentBranch_ClosedPRNotCached(t *testing.T) {
 		t.Errorf("got %d, want 42 (the closed PR should be returned)", n)
 	}
 
-	// Closed PRs should NOT be cached - GetPRNumber should find nothing
-	_, err = git.GetPRNumber(ctx, "", "feature")
+	// Closed PRs should NOT be cached - GetCachedPR should find nothing
+	_, err = git.GetCachedPR(ctx, "", "feature")
 	if err == nil {
-		t.Error("expected git.GetPRNumber to return error for uncached closed PR, got nil")
+		t.Error("expected git.GetCachedPR to return error for uncached closed PR, got nil")
 	}
 }
 
@@ -1105,6 +1105,145 @@ func TestWaitForPushedBranch(t *testing.T) {
 				t.Errorf("calls = %d, want %d", stub.calls, tt.wantCall)
 			}
 		})
+	}
+}
+
+func TestFindPRForCurrentBranchChecksTheCachedRepository(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+
+	const (
+		githubKey   = "github.com/testowner/testrepo"
+		codebergKey = "codeberg.org/testowner/testrepo"
+	)
+
+	tests := []struct {
+		name string
+		// gitConfig lists "key value" pairs set for the feature branch.
+		gitConfig [][2]string
+		domain    string // target forge domain; the target repo is always testowner/testrepo
+		want      int
+		// wantRepo is the scope expected on the cache after the call.
+		wantRepo string
+	}{
+		{
+			name:      "number cached for the same repository is reused",
+			gitConfig: [][2]string{{"forge-pr", "42"}, {"forge-pr-repo", githubKey}},
+			domain:    "github.com",
+			want:      42,
+			wantRepo:  githubKey,
+		},
+		{
+			name:      "repository match ignores case",
+			gitConfig: [][2]string{{"forge-pr", "42"}, {"forge-pr-repo", "GitHub.com/TestOwner/TestRepo"}},
+			domain:    "github.com",
+			want:      42,
+			wantRepo:  "GitHub.com/TestOwner/TestRepo",
+		},
+		{
+			name:      "number cached for another host is not reused",
+			gitConfig: [][2]string{{"forge-pr", "42"}, {"forge-pr-repo", githubKey}},
+			domain:    "codeberg.org",
+			want:      7,
+			wantRepo:  codebergKey,
+		},
+		{
+			name:      "number cached before the repository was recorded is not trusted",
+			gitConfig: [][2]string{{"forge-pr", "42"}},
+			domain:    "github.com",
+			want:      7,
+			wantRepo:  githubKey,
+		},
+		{
+			name:      "gh pull ref is reused when the branch remote is the target",
+			gitConfig: [][2]string{{"merge", "refs/pull/42/head"}, {"remote", "origin"}},
+			domain:    "github.com",
+			want:      42,
+		},
+		{
+			name:      "gh pull ref is not reused when the branch remote is another repository",
+			gitConfig: [][2]string{{"merge", "refs/pull/42/head"}, {"remote", "other"}},
+			domain:    "github.com",
+			want:      7,
+			wantRepo:  githubKey,
+		},
+		{
+			name:      "gh pull ref is not reused without a branch remote",
+			gitConfig: [][2]string{{"merge", "refs/pull/42/head"}},
+			domain:    "github.com",
+			want:      7,
+			wantRepo:  githubKey,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Chdir(dir)
+
+			mustGit(t, dir, "init", "-q")
+			mustGit(t, dir, "config", "user.email", "test@test.com")
+			mustGit(t, dir, "config", "user.name", "Test")
+			mustGit(t, dir, "remote", "add", "origin", "https://github.com/testowner/testrepo.git")
+			mustGit(t, dir, "remote", "add", "other", "https://codeberg.org/testowner/other.git")
+			if err := os.WriteFile(filepath.Join(dir, "README"), []byte("test"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			mustGit(t, dir, "add", "README")
+			mustGit(t, dir, "commit", "-m", "init")
+			mustGit(t, dir, "checkout", "-b", "feature")
+			for _, kv := range tt.gitConfig {
+				mustGit(t, dir, "config", "branch.feature."+kv[0], kv[1])
+			}
+
+			// The forge lookup finds PR 7; a cached number would be 42.
+			mockPR := &mockPRService{
+				listResult: []forges.PullRequest{
+					{Number: 7, State: "open", Head: forges.PRBranch{Ref: "feature"}},
+				},
+			}
+			f := &mockForge{prService: mockPR}
+
+			ctx := context.Background()
+			n, err := findPRForCurrentBranch(ctx, f, tt.domain, "testowner", "testrepo")
+			if err != nil {
+				t.Fatalf("findPRForCurrentBranch: %v", err)
+			}
+			if n != tt.want {
+				t.Errorf("got PR %d, want %d", n, tt.want)
+			}
+
+			cached, err := git.GetCachedPR(ctx, "", "feature")
+			if err != nil {
+				t.Fatalf("git.GetCachedPR: %v", err)
+			}
+			if tt.wantRepo != "" && cached.Repo != tt.wantRepo {
+				t.Errorf("cached repository = %q, want %q", cached.Repo, tt.wantRepo)
+			}
+		})
+	}
+}
+
+func TestCachedPRIsForComparesTheFetchURL(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	mustGit(t, dir, "init", "-q")
+	mustGit(t, dir, "remote", "add", "origin", "https://github.com/owner/repo.git")
+	// A fork push URL must not change which repository refs/pull/N/head names.
+	mustGit(t, dir, "remote", "set-url", "--push", "origin", "git@github.com:forkowner/repo.git")
+	mustGit(t, dir, "config", "branch.feature.remote", "origin")
+	mustGit(t, dir, "config", "branch.feature.merge", "refs/pull/42/head")
+
+	cached, err := git.GetCachedPR(context.Background(), "", "feature")
+	if err != nil {
+		t.Fatalf("GetCachedPR: %v", err)
+	}
+	if !cachedPRIsFor(cached, "github.com", "owner", "repo") {
+		t.Error("a refs/pull entry for origin was rejected for the repository origin fetches from")
+	}
+	if cachedPRIsFor(cached, "github.com", "forkowner", "repo") {
+		t.Error("a refs/pull entry was accepted for the push URL's repository")
 	}
 }
 

@@ -377,16 +377,71 @@ func TestSetAndGetPRNumber(t *testing.T) {
 	dir := initGitRepo(t)
 	ctx := context.Background()
 
-	if err := SetPRNumber(ctx, dir, "feature", 42); err != nil {
+	if err := SetPRNumber(ctx, dir, "feature", 42, "github.com/owner/repo"); err != nil {
 		t.Fatalf("SetPRNumber: %v", err)
 	}
 
-	got, err := GetPRNumber(ctx, dir, "feature")
+	got, err := GetCachedPR(ctx, dir, "feature")
 	if err != nil {
-		t.Fatalf("GetPRNumber: %v", err)
+		t.Fatalf("GetCachedPR: %v", err)
 	}
-	if got != 42 {
-		t.Fatalf("GetPRNumber = %d, want 42", got)
+	if got.Number != 42 {
+		t.Fatalf("GetCachedPR number = %d, want 42", got.Number)
+	}
+}
+
+func TestSetPRNumberRejectsAnEmptyRepository(t *testing.T) {
+	dir := initGitRepo(t)
+
+	if err := SetPRNumber(context.Background(), dir, "feature", 42, ""); err == nil {
+		t.Fatal("SetPRNumber with an empty repository returned nil, want an error")
+	}
+	if _, err := GetCachedPR(context.Background(), dir, "feature"); err == nil {
+		t.Error("a rejected SetPRNumber still cached a number")
+	}
+}
+
+func TestSetPRNumberRecordsTheRepository(t *testing.T) {
+	dir := initGitRepo(t)
+	ctx := context.Background()
+
+	if err := SetPRNumber(ctx, dir, "feature", 42, "github.com/owner/repo"); err != nil {
+		t.Fatalf("SetPRNumber: %v", err)
+	}
+	got, err := GetCachedPR(ctx, dir, "feature")
+	if err != nil {
+		t.Fatalf("GetCachedPR: %v", err)
+	}
+	if got.Number != 42 || got.Repo != "github.com/owner/repo" || got.Remote != "" {
+		t.Fatalf("GetCachedPR = %+v, want number 42 for github.com/owner/repo", got)
+	}
+
+	// Caching for another repository replaces the old one.
+	if err := SetPRNumber(ctx, dir, "feature", 43, "github.com/other/repo"); err != nil {
+		t.Fatalf("SetPRNumber: %v", err)
+	}
+	got, err = GetCachedPR(ctx, dir, "feature")
+	if err != nil {
+		t.Fatalf("GetCachedPR: %v", err)
+	}
+	if got.Number != 43 || got.Repo != "github.com/other/repo" {
+		t.Fatalf("GetCachedPR = %+v, want number 43 for github.com/other/repo", got)
+	}
+}
+
+func TestGetCachedPRGhFormatReportsTheRemote(t *testing.T) {
+	dir := initGitRepo(t)
+	ctx := context.Background()
+
+	mustGit(t, dir, "config", "branch.pr-branch.merge", "refs/pull/123/head")
+	mustGit(t, dir, "config", "branch.pr-branch.remote", "upstream")
+
+	got, err := GetCachedPR(ctx, dir, "pr-branch")
+	if err != nil {
+		t.Fatalf("GetCachedPR: %v", err)
+	}
+	if got.Number != 123 || got.Remote != "upstream" || got.Repo != "" {
+		t.Fatalf("GetCachedPR = %+v, want number 123 from remote upstream", got)
 	}
 }
 
@@ -498,48 +553,48 @@ func TestUnsetDefaultRemoteOutsideARepoFails(t *testing.T) {
 	}
 }
 
-func TestGetPRNumberGhFormat(t *testing.T) {
+func TestGetCachedPRGhFormat(t *testing.T) {
 	dir := initGitRepo(t)
 	ctx := context.Background()
 
 	mustGit(t, dir, "config", "branch.pr-branch.merge", "refs/pull/123/head")
 
-	got, err := GetPRNumber(ctx, dir, "pr-branch")
+	got, err := GetCachedPR(ctx, dir, "pr-branch")
 	if err != nil {
-		t.Fatalf("GetPRNumber: %v", err)
+		t.Fatalf("GetCachedPR: %v", err)
 	}
-	if got != 123 {
-		t.Fatalf("GetPRNumber = %d, want 123", got)
+	if got.Number != 123 {
+		t.Fatalf("GetCachedPR number = %d, want 123", got.Number)
 	}
 }
 
-func TestGetPRNumberIgnoresGlobalPRNumber(t *testing.T) {
+func TestGetCachedPRIgnoresGlobalPRNumber(t *testing.T) {
 	dir := initGitRepo(t)
 	isolateGlobalGitConfig(t)
 	mustGit(t, dir, "config", "--global", "branch.feature.forge-pr", "99")
 
-	if _, err := GetPRNumber(context.Background(), dir, "feature"); err == nil {
+	if _, err := GetCachedPR(context.Background(), dir, "feature"); err == nil {
 		t.Fatal("expected global forge-pr config to be ignored")
 	}
 }
 
-func TestGetPRNumberIgnoresGlobalGhFormat(t *testing.T) {
+func TestGetCachedPRIgnoresGlobalGhFormat(t *testing.T) {
 	dir := initGitRepo(t)
 	isolateGlobalGitConfig(t)
 	mustGit(t, dir, "config", "--global", "branch.pr-branch.merge", "refs/pull/123/head")
 
-	if _, err := GetPRNumber(context.Background(), dir, "pr-branch"); err == nil {
+	if _, err := GetCachedPR(context.Background(), dir, "pr-branch"); err == nil {
 		t.Fatal("expected global gh-format merge config to be ignored")
 	}
 }
 
-func TestGetPRNumberRejectsNonPRMergeRef(t *testing.T) {
+func TestGetCachedPRRejectsNonPRMergeRef(t *testing.T) {
 	dir := initGitRepo(t)
 	ctx := context.Background()
 
 	mustGit(t, dir, "config", "branch.feature.merge", "refs/heads/main")
 
-	if _, err := GetPRNumber(ctx, dir, "feature"); err == nil {
+	if _, err := GetCachedPR(ctx, dir, "feature"); err == nil {
 		t.Fatal("expected non-PR merge ref to be rejected")
 	}
 }
