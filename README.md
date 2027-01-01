@@ -29,6 +29,7 @@ forge ci list
 forge ci log 67890
 forge branch list
 forge remote status
+forge remote add codeberg codeberg.org/OWNER/REPO
 forge label list
 forge webhook add --url https://example.com/hook -e push -e pull_request
 forge notification list --unread
