@@ -182,6 +182,7 @@ func printPRDetails(pr *forges.PullRequest) {
 }
 
 func prListCmd() *cobra.Command {
+	var allRemotes bool
 	var (
 		flagState  string
 		flagAuthor string
@@ -199,12 +200,12 @@ func prListCmd() *cobra.Command {
 		Aliases: []string{"ls"},
 		Short:   "List pull requests",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			forge, owner, repoName, domain, err := resolve.Repo(flagRepo, flagForgeType)
-			if err != nil {
-				return err
-			}
+			if flagWeb && !allRemotes {
+				forge, owner, repoName, domain, err := resolve.Repo(flagRepo, flagForgeType)
+				if err != nil {
+					return err
+				}
 
-			if flagWeb {
 				repo, err := forge.Repos().Get(cmd.Context(), owner, repoName)
 				if err != nil {
 					return fmt.Errorf("getting repository: %w", err)
@@ -223,42 +224,36 @@ func prListCmd() *cobra.Command {
 				Limit:  flagLimit,
 			}
 
-			prs, err := forge.PullRequests().List(cmd.Context(), owner, repoName, opts)
-			if err != nil {
-				return fmt.Errorf("listing pull requests: %w", err)
-			}
-
-			p := printer()
-			if p.Format == output.JSON {
-				return p.PrintJSON(prs)
-			}
-
-			if p.Format == output.Plain {
-				lines := make([]string, len(prs))
-				for i, pr := range prs {
-					lines[i] = fmt.Sprintf("%d\t%s", pr.Number, output.Sanitize(pr.Title))
+			fetch := func(forge forges.Forge, owner, repoName string) ([]forges.PullRequest, error) {
+				entries, err := forge.PullRequests().List(cmd.Context(), owner, repoName, opts)
+				if err != nil {
+					return nil, fmt.Errorf("listing pull requests: %w", err)
 				}
-				p.PrintPlain(lines)
-				return nil
+				return entries, nil
 			}
-
-			headers := []string{"#", "TITLE", "AUTHOR", "HEAD", "UPDATED"}
-			rows := make([][]string, len(prs))
-			for i, pr := range prs {
-				title := output.Sanitize(pr.Title)
-				if len(title) > maxPRTitleLength {
-					title = title[:maxPRTitleLength-3] + "..."
-				}
-				rows[i] = []string{
-					strconv.Itoa(pr.Number),
-					title,
-					output.Sanitize(pr.Author.Login),
-					pr.Head.Ref,
-					pr.UpdatedAt.Format("2006-01-02"),
-				}
-			}
-			p.PrintTable(headers, rows)
-			return nil
+			return runList(cmd, allRemotes, fetch, listFormat[forges.PullRequest]{
+				headers: []string{"#", "TITLE", "AUTHOR", "HEAD", "UPDATED"},
+				plain:   func(pr forges.PullRequest) string { return fmt.Sprintf("%d\t%s", pr.Number, output.Sanitize(pr.Title)) },
+				columns: func(pr forges.PullRequest) []string {
+					title := output.Sanitize(pr.Title)
+					if len(title) > maxPRTitleLength {
+						title = title[:maxPRTitleLength-3] + "..."
+					}
+					return []string{
+						strconv.Itoa(pr.Number),
+						title,
+						output.Sanitize(pr.Author.Login),
+						pr.Head.Ref,
+						pr.UpdatedAt.Format("2006-01-02"),
+					}
+				},
+				sourced: func(source listSource, pr forges.PullRequest) any {
+					return struct {
+						listSource
+						forges.PullRequest
+					}{source, pr}
+				},
+			})
 		},
 	}
 
@@ -273,6 +268,7 @@ func prListCmd() *cobra.Command {
 	cmd.Flags().StringVar(&flagSort, "sort", "", "Sort by: created, updated")
 	cmd.Flags().StringVar(&flagOrder, "order", "", "Sort order: asc, desc")
 	cmd.Flags().BoolVarP(&flagWeb, "web", "w", false, "Open in browser")
+	addAllRemotesFlag(cmd, &allRemotes)
 	return cmd
 }
 

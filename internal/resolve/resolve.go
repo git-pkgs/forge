@@ -260,6 +260,22 @@ func repoFromGitRemote(flagForgeType string) (forges.Forge, string, string, stri
 	if err != nil {
 		return nil, "", "", "", err
 	}
+	return repoFromRemoteURL(name, rawURL, flagForgeType)
+}
+
+// RepoForRemote resolves a named fetch remote without changing the selected remote.
+func RepoForRemote(name, flagForgeType string) (forges.Forge, string, string, string, error) {
+	rawURL, err := gitRemoteURL(name)
+	if err != nil {
+		return nil, "", "", "", remoteReadError(name, err)
+	}
+	if isLocalPath(rawURL) {
+		return nil, "", "", "", fmt.Errorf("local path has no forge")
+	}
+	return repoFromRemoteURL(name, rawURL, flagForgeType)
+}
+
+func repoFromRemoteURL(name, rawURL, flagForgeType string) (forges.Forge, string, string, string, error) {
 	if strings.HasPrefix(rawURL, radicle.RemoteScheme) {
 		rid, err := radicle.ParseRemoteURL(rawURL)
 		if err != nil {

@@ -124,6 +124,7 @@ func issueViewCmd() *cobra.Command {
 }
 
 func issueListCmd() *cobra.Command {
+	var allRemotes bool
 	var (
 		flagState    string
 		flagAssignee string
@@ -140,12 +141,12 @@ func issueListCmd() *cobra.Command {
 		Aliases: []string{"ls"},
 		Short:   "List issues",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			forge, owner, repoName, domain, err := resolve.Repo(flagRepo, flagForgeType)
-			if err != nil {
-				return err
-			}
+			if flagWeb && !allRemotes {
+				forge, owner, repoName, domain, err := resolve.Repo(flagRepo, flagForgeType)
+				if err != nil {
+					return err
+				}
 
-			if flagWeb {
 				repo, err := forge.Repos().Get(cmd.Context(), owner, repoName)
 				if err != nil {
 					return fmt.Errorf("getting repository: %w", err)
@@ -163,46 +164,40 @@ func issueListCmd() *cobra.Command {
 				Limit:    flagLimit,
 			}
 
-			issues, err := forge.Issues().List(cmd.Context(), owner, repoName, opts)
-			if err != nil {
-				return fmt.Errorf("listing issues: %w", err)
-			}
-
-			p := printer()
-			if p.Format == output.JSON {
-				return p.PrintJSON(issues)
-			}
-
-			if p.Format == output.Plain {
-				lines := make([]string, len(issues))
-				for i, iss := range issues {
-					lines[i] = fmt.Sprintf("%d\t%s", iss.Number, output.Sanitize(iss.Title))
+			fetch := func(forge forges.Forge, owner, repoName string) ([]forges.Issue, error) {
+				entries, err := forge.Issues().List(cmd.Context(), owner, repoName, opts)
+				if err != nil {
+					return nil, fmt.Errorf("listing issues: %w", err)
 				}
-				p.PrintPlain(lines)
-				return nil
+				return entries, nil
 			}
-
-			headers := []string{"#", "TITLE", "AUTHOR", "LABELS", "UPDATED"}
-			rows := make([][]string, len(issues))
-			for i, iss := range issues {
-				labels := make([]string, len(iss.Labels))
-				for j, l := range iss.Labels {
-					labels[j] = output.Sanitize(l.Name)
-				}
-				title := output.Sanitize(iss.Title)
-				if len(title) > maxTitleLength {
-					title = title[:truncatedTitleLen] + "..."
-				}
-				rows[i] = []string{
-					strconv.Itoa(iss.Number),
-					title,
-					output.Sanitize(iss.Author.Login),
-					strings.Join(labels, ", "),
-					iss.UpdatedAt.Format("2006-01-02"),
-				}
-			}
-			p.PrintTable(headers, rows)
-			return nil
+			return runList(cmd, allRemotes, fetch, listFormat[forges.Issue]{
+				headers: []string{"#", "TITLE", "AUTHOR", "LABELS", "UPDATED"},
+				plain:   func(iss forges.Issue) string { return fmt.Sprintf("%d\t%s", iss.Number, output.Sanitize(iss.Title)) },
+				columns: func(iss forges.Issue) []string {
+					labels := make([]string, len(iss.Labels))
+					for j, l := range iss.Labels {
+						labels[j] = output.Sanitize(l.Name)
+					}
+					title := output.Sanitize(iss.Title)
+					if len(title) > maxTitleLength {
+						title = title[:truncatedTitleLen] + "..."
+					}
+					return []string{
+						strconv.Itoa(iss.Number),
+						title,
+						output.Sanitize(iss.Author.Login),
+						strings.Join(labels, ", "),
+						iss.UpdatedAt.Format("2006-01-02"),
+					}
+				},
+				sourced: func(source listSource, iss forges.Issue) any {
+					return struct {
+						listSource
+						forges.Issue
+					}{source, iss}
+				},
+			})
 		},
 	}
 
@@ -216,6 +211,7 @@ func issueListCmd() *cobra.Command {
 	cmd.Flags().StringVar(&flagSort, "sort", "", "Sort by: created, updated, comments")
 	cmd.Flags().StringVar(&flagOrder, "order", "", "Sort order: asc, desc")
 	cmd.Flags().BoolVarP(&flagWeb, "web", "w", false, "Open in browser")
+	addAllRemotesFlag(cmd, &allRemotes)
 	return cmd
 }
 
