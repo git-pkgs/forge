@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -230,12 +229,8 @@ func (s *giteaCIService) getRepoJSON(ctx context.Context, op, owner, repo, path 
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		var body struct {
-			Message string `json:"message"`
-		}
-		_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&body)
-		return nil, wrapErr(op, &gitea.Response{Response: resp}, errors.New(body.Message))
+	if err := checkResponse(op, resp); err != nil {
+		return nil, err
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxActionsResponseBytes+1))
 	if err != nil {

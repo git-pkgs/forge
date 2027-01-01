@@ -356,7 +356,7 @@ func (s *giteaRepoService) ListTags(ctx context.Context, owner, repo string) ([]
 			}
 			allTags = append(allTags, tag)
 		}
-		if len(tags) < defaultPageSize {
+		if lastPage(resp, len(tags), defaultPageSize) {
 			break
 		}
 		page++
@@ -380,15 +380,15 @@ func (s *giteaRepoService) Search(ctx context.Context, opts forge.SearchRepoOpts
 		ListOptions: gitea.ListOptions{Page: page, PageSize: perPage},
 	}
 
+	// Without a sort the server uses its own default, as it has no relevance
+	// sort. With one it defaults to ascending, so ask for descending as on GitHub.
 	switch opts.Sort {
-	case "stars":
-		gOpts.Sort = "stars"
-	case "forks":
-		gOpts.Sort = "forks"
-	case "updated":
-		gOpts.Sort = "updated"
-	default:
-		gOpts.Sort = "relevance"
+	case "stars", "forks", "updated":
+		gOpts.Sort = opts.Sort
+		gOpts.Order = opts.Order
+		if gOpts.Order == "" {
+			gOpts.Order = "desc"
+		}
 	}
 
 	results, resp, err := s.client.SearchRepos(gOpts)

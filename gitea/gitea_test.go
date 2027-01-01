@@ -320,6 +320,41 @@ func TestGiteaListTags(t *testing.T) {
 	assertEqual(t, "Tag[1].Commit", "ddd444", tags[1].Commit)
 }
 
+func TestGiteaListTagsPaginatesWhenServerClampsPageSize(t *testing.T) {
+	const serverCap, total = 2, 5
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/version", giteaVersionHandler)
+	mux.HandleFunc("GET /api/v1/repos/testorg/testrepo/tags", func(w http.ResponseWriter, r *http.Request) {
+		page := 1
+		_, _ = fmt.Sscan(r.URL.Query().Get("page"), &page)
+
+		start := (page - 1) * serverCap
+		link := `<?page=1>; rel="first"`
+		if start+serverCap < total {
+			link += fmt.Sprintf(`, <?page=%d>; rel="next"`, page+1)
+		}
+		w.Header().Set("Link", link)
+
+		var out []map[string]any
+		for i := start; i < start+serverCap && i < total; i++ {
+			out = append(out, map[string]any{"name": fmt.Sprintf("v%d", i)})
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	})
+
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	tags, err := New(srv.URL, "", nil).Repos().ListTags(context.Background(), "testorg", "testrepo")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(tags) != total {
+		t.Fatalf("expected %d tags across pages, got %d", total, len(tags))
+	}
+}
+
 func TestGiteaListReposStopsPaginatingAtLimit(t *testing.T) {
 	var requests int
 	mux := http.NewServeMux()

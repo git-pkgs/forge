@@ -2,6 +2,9 @@ package gitea
 
 import (
 	"context"
+	"net/http"
+	"strings"
+
 	forge "github.com/git-pkgs/forge"
 
 	"code.gitea.io/sdk/gitea"
@@ -9,10 +12,11 @@ import (
 
 type giteaBranchService struct {
 	client *gitea.Client
+	forge  *giteaForge
 }
 
 func (f *giteaForge) Branches() forge.BranchService {
-	return &giteaBranchService{client: f.client}
+	return &giteaBranchService{client: f.client, forge: f}
 }
 
 func (s *giteaBranchService) List(ctx context.Context, owner, repo string, opts forge.ListBranchOpts) ([]forge.Branch, error) {
@@ -72,9 +76,6 @@ func (s *giteaBranchService) Create(ctx context.Context, owner, repo, name, from
 }
 
 func (s *giteaBranchService) Delete(ctx context.Context, owner, repo, name string) error {
-	_, resp, err := s.client.DeleteRepoBranch(owner, repo, name)
-	if err != nil {
-		return wrapErr("delete branch", resp, err)
-	}
-	return nil
+	segments := append([]string{"repos", owner, repo, "branches"}, strings.Split(name, "/")...)
+	return s.forge.send(ctx, "delete branch", http.MethodDelete, nil, segments...)
 }

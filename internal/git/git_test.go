@@ -515,3 +515,14 @@ func mustGit(t *testing.T, dir string, args ...string) {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
 }
+
+func TestRefOIDMissingAndGitError(t *testing.T) {
+	dir := initGitRepo(t)
+	const ref = "refs/heads/topic"
+	if oid, err := RefOID(t.Context(), dir, ref); oid != "" || err != nil {
+		t.Fatalf("missing ref: got %q, %v", oid, err)
+	}
+	if _, err := RefOID(t.Context(), t.TempDir(), ref); err == nil {
+		t.Error("expected an error outside a repository")
+	}
+}
