@@ -10,4 +10,5 @@ var remoteCmd = &cobra.Command{
 func init() {
 	rootCmd.AddCommand(remoteCmd)
 	remoteCmd.AddCommand(remoteStatusCmd())
+	remoteCmd.AddCommand(remoteListCmd())
 }
