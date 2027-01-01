@@ -24,9 +24,12 @@ forge pr create --fill
 forge pr review approve 42
 forge pr reviewer request 42 alice bob
 forge release list
+forge release copy v1.0.0 --from github --to codeberg
 forge ci list
 forge ci log 67890
 forge branch list
+forge remote status
+forge remote add codeberg codeberg.org/OWNER/REPO
 forge label list
 forge webhook add --url https://example.com/hook -e push -e pull_request
 forge notification list --unread
@@ -150,6 +153,15 @@ scheme = http
 Committed `.forge` files cannot set the API scheme.
 
 Precedence from highest to lowest: CLI flags, environment variables, `.forge`, `~/.config/forge/config`, built-in defaults.
+
+### Comparing remotes
+
+`forge remote status` compares the current branch with the same branch on
+each remote. AHEAD counts commits only on the current branch and BEHIND
+counts commits only on the remote-tracking branch.
+
+The command reads local tracking refs without fetching. Run
+`git fetch --all --prune` first to refresh the configured refs.
 
 ### Read-only mode
 

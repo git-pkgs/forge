@@ -203,6 +203,41 @@ func TestRemoteFlagCompletesGitRemoteNames(t *testing.T) {
 	}
 }
 
+func TestPushRemoteFlagCompletesGitRemoteNames(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+
+	dir := t.TempDir()
+	t.Chdir(dir)
+	mustGit(t, dir, "init", "-q")
+	mustGit(t, dir, "remote", "add", "codeberg", "https://codeberg.org/owner/repo.git")
+	mustGit(t, dir, "remote", "add", "origin", "https://github.com/owner/repo.git")
+
+	var out bytes.Buffer
+	rootCmd.SetOut(&out)
+	rootCmd.SetErr(io.Discard)
+	t.Cleanup(func() { rootCmd.SetOut(nil); rootCmd.SetErr(nil); rootCmd.SetArgs(nil) })
+	rootCmd.SetArgs([]string{"__complete", "pr", "create", "--push-remote", "co"})
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatalf("__complete: %v", err)
+	}
+
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if got := lines[len(lines)-1]; got != ":4" {
+		t.Errorf("directive = %q, want :4 (no file completion)", got)
+	}
+	var got []string
+	for _, l := range lines[:len(lines)-1] {
+		if l != "" && !strings.HasPrefix(l, "Completion ended") {
+			got = append(got, strings.SplitN(l, "\t", 2)[0])
+		}
+	}
+	if strings.Join(got, ",") != "codeberg" {
+		t.Errorf("completions = %v, want [codeberg]", got)
+	}
+}
+
 func TestRemoteFlagCompletionOutsideARepoOffersNothing(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")

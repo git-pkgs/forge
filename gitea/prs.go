@@ -3,6 +3,8 @@ package gitea
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"strconv"
 	"strings"
 
 	forge "github.com/git-pkgs/forge"
@@ -12,12 +14,13 @@ import (
 
 type giteaPRService struct {
 	client *gitea.Client
+	forge  *giteaForge
 }
 
 func (*giteaPRService) SupportsQualifiedPRHeads() bool { return true }
 
 func (f *giteaForge) PullRequests() forge.PullRequestService {
-	return &giteaPRService{client: f.client}
+	return &giteaPRService{client: f.client, forge: f}
 }
 
 func derefInt(p *int) int {
@@ -229,12 +232,26 @@ func (s *giteaPRService) List(ctx context.Context, owner, repo string, opts forg
 	return all, nil
 }
 
+// draftTitle marks title as a draft. Gitea and Forgejo have no draft option
+// and instead treat a pull request as a draft if its title starts with one of
+// the server's work-in-progress prefixes, which are these two by default.
+func draftTitle(title string) string {
+	upper := strings.ToUpper(title)
+	if strings.HasPrefix(upper, "WIP:") || strings.HasPrefix(upper, "[WIP]") {
+		return title
+	}
+	return "WIP: " + title
+}
+
 func (s *giteaPRService) Create(ctx context.Context, owner, repo string, opts forge.CreatePROpts) (*forge.PullRequest, error) {
 	gOpts := gitea.CreatePullRequestOption{
 		Title: opts.Title,
 		Body:  opts.Body,
 		Head:  opts.Head,
 		Base:  opts.Base,
+	}
+	if opts.Draft {
+		gOpts.Title = draftTitle(opts.Title)
 	}
 	if len(opts.Assignees) > 0 {
 		gOpts.Assignees = opts.Assignees
@@ -246,10 +263,26 @@ func (s *giteaPRService) Create(ctx context.Context, owner, repo string, opts fo
 		}
 		gOpts.Labels = ids
 	}
+	if opts.Milestone != "" {
+		id, err := resolveMilestoneID(ctx, s.client, owner, repo, opts.Milestone)
+		if err != nil {
+			return nil, fmt.Errorf("resolving milestone: %w", err)
+		}
+		gOpts.Milestone = id
+	}
 
 	pr, resp, err := s.client.CreatePullRequest(owner, repo, gOpts)
 	if err != nil {
 		return nil, wrapErr("create pull request", resp, err)
+	}
+	// Forgejo ignores reviewers in the create request.
+	if len(opts.Reviewers) > 0 {
+		resp, err := s.client.CreateReviewRequests(owner, repo, pr.Index, gitea.PullReviewRequestOptions{
+			Reviewers: opts.Reviewers,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("created %s but failed to add reviewers: %w", pr.HTMLURL, wrapErr("request reviewers", resp, err))
+		}
 	}
 	result := convertGiteaPR(pr)
 	return &result, nil
@@ -325,11 +358,8 @@ func (s *giteaPRService) Merge(ctx context.Context, owner, repo string, number i
 		gOpts.DeleteBranchAfterMerge = gitea.OptionalBool(true)
 	}
 
-	_, resp, err := s.client.MergePullRequest(owner, repo, int64(number), gOpts)
-	if err != nil {
-		return wrapErr("merge pull request", resp, err)
-	}
-	return nil
+	return s.forge.send(ctx, "merge pull request", http.MethodPost, gOpts,
+		"repos", owner, repo, "pulls", strconv.Itoa(number), "merge")
 }
 
 func (s *giteaPRService) Diff(ctx context.Context, owner, repo string, number int) (string, error) {

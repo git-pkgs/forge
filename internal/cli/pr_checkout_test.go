@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/git-pkgs/forge"
+	"github.com/git-pkgs/forge/internal/config"
 	"github.com/git-pkgs/forge/internal/resolve"
 )
 
@@ -303,6 +304,13 @@ func TestEnsureRemote(t *testing.T) {
 			wantRemoteName: "origin",
 		},
 		{
+			name:           "same repo with different case",
+			existingURL:    "git@github.com:contributor/repo.git",
+			cloneURL:       "https://github.com/Contributor/Repo.git",
+			preferredName:  "Contributor",
+			wantRemoteName: "origin",
+		},
+		{
 			name:           "different repo adds new remote",
 			existingURL:    "https://github.com/owner/repo.git",
 			cloneURL:       "https://github.com/other/repo.git",
@@ -353,6 +361,37 @@ func TestEnsureRemote(t *testing.T) {
 				t.Errorf("remote name: want %q, got %q", tt.wantRemoteName, gotRemote)
 			}
 		})
+	}
+}
+
+func TestEnsureRemoteMapsSSHHost(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping git integration test in short mode")
+	}
+
+	config.ResetCache()
+	t.Cleanup(config.ResetCache)
+	configHome := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", configHome)
+	if err := os.MkdirAll(filepath.Join(configHome, "forge"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := []byte("[gitlab.test]\ntype = gitlab\nssh_host = ssh.gitlab.test\n")
+	if err := os.WriteFile(filepath.Join(configHome, "forge", "config"), cfg, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	mustGit(t, dir, "init")
+	mustGit(t, dir, "remote", "add", "contributor", "git@ssh.gitlab.test:contributor/repo.git")
+	t.Chdir(dir)
+
+	got, err := ensureRemote(context.Background(), "contributor", "https://gitlab.test/contributor/repo.git")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got != "contributor" {
+		t.Errorf("remote name: want %q, got %q", "contributor", got)
 	}
 }
 

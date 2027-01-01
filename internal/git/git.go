@@ -210,6 +210,33 @@ func Remotes(ctx context.Context, dir string) ([]string, error) {
 	return strings.Fields(out), nil
 }
 
+// RefOID returns the object ID of an exact ref, or an empty string if absent.
+func RefOID(ctx context.Context, dir, ref string) (string, error) {
+	oid, err := runGit(ctx, dir, "show-ref", "--verify", "--hash", "--", ref)
+	if err != nil {
+		// Only --quiet distinguishes a missing ref (exit 1) from bad objects.
+		_, checkErr := runGit(ctx, dir, "show-ref", "--verify", "--quiet", "--", ref)
+		var exit *exec.ExitError
+		if errors.As(checkErr, &exit) && exit.ExitCode() == 1 {
+			return "", nil
+		}
+	}
+	return oid, err
+}
+
+// AheadBehind counts commits unique to the local and remote tips, respectively.
+func AheadBehind(ctx context.Context, dir, local, remote string) (int, int, error) {
+	out, err := runGit(ctx, dir, "rev-list", "--left-right", "--count", local+"..."+remote, "--")
+	if err != nil {
+		return 0, 0, err
+	}
+	var ahead, behind int
+	if _, err := fmt.Sscan(out, &ahead, &behind); err != nil {
+		return 0, 0, fmt.Errorf("parse git rev-list counts: %w", err)
+	}
+	return ahead, behind, nil
+}
+
 // PushBranch pushes a local branch to the same branch name on a remote. It
 // configures upstream tracking only when the remote fetches from and pushes to
 // the same repository, so a fork push URL cannot replace existing tracking for

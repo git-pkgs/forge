@@ -61,6 +61,7 @@ func TestReleaseSubcommands(t *testing.T) {
 		"delete":   false,
 		"upload":   false,
 		"download": false,
+		"copy":     false,
 	}
 
 	for _, cmd := range subs {
