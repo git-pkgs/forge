@@ -36,61 +36,52 @@ func init() {
 }
 
 func releaseListCmd() *cobra.Command {
+	var allRemotes bool
 	var flagLimit int
 
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List releases",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			forge, owner, repoName, _, err := resolve.Repo(flagRepo, flagForgeType)
-			if err != nil {
-				return err
-			}
-
 			opts := forges.ListReleaseOpts{
 				Limit: flagLimit,
 			}
 
-			releases, err := forge.Releases().List(cmd.Context(), owner, repoName, opts)
-			if err != nil {
-				return notSupported(err, "releases")
-			}
-
-			p := printer()
-			if p.Format == output.JSON {
-				return p.PrintJSON(releases)
-			}
-
-			if p.Format == output.Plain {
-				lines := make([]string, len(releases))
-				for i, r := range releases {
-					lines[i] = r.TagName
+			fetch := func(forge forges.Forge, owner, repoName string) ([]forges.Release, error) {
+				entries, err := forge.Releases().List(cmd.Context(), owner, repoName, opts)
+				if err != nil {
+					return nil, notSupported(err, "releases")
 				}
-				p.PrintPlain(lines)
-				return nil
+				return entries, nil
 			}
-
-			headers := []string{"TAG", "TITLE", "DRAFT", "PRERELEASE", "PUBLISHED"}
-			rows := make([][]string, len(releases))
-			for i, r := range releases {
-				published := ""
-				if !r.PublishedAt.IsZero() {
-					published = r.PublishedAt.Format("2006-01-02")
-				}
-				rows[i] = []string{
-					output.Sanitize(r.TagName),
-					output.Sanitize(r.Title),
-					fmt.Sprintf("%v", r.Draft),
-					fmt.Sprintf("%v", r.Prerelease),
-					published,
-				}
-			}
-			p.PrintTable(headers, rows)
-			return nil
+			return runList(cmd, allRemotes, fetch, listFormat[forges.Release]{
+				headers: []string{"TAG", "TITLE", "DRAFT", "PRERELEASE", "PUBLISHED"},
+				plain:   func(r forges.Release) string { return output.Sanitize(r.TagName) },
+				columns: func(r forges.Release) []string {
+					published := ""
+					if !r.PublishedAt.IsZero() {
+						published = r.PublishedAt.Format("2006-01-02")
+					}
+					return []string{
+						output.Sanitize(r.TagName),
+						output.Sanitize(r.Title),
+						fmt.Sprintf("%v", r.Draft),
+						fmt.Sprintf("%v", r.Prerelease),
+						published,
+					}
+				},
+				sourced: func(source listSource, r forges.Release) any {
+					return struct {
+						listSource
+						forges.Release
+					}{source, r}
+				},
+			})
 		},
 	}
 
 	cmd.Flags().IntVarP(&flagLimit, "limit", "L", defaultReleaseLimit, "Maximum number of releases")
+	addAllRemotesFlag(cmd, &allRemotes)
 	return cmd
 }
 

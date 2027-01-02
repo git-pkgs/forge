@@ -1549,3 +1549,24 @@ func TestArbinelBackendSelected(t *testing.T) {
 		t.Error("codefloe.com: forge does not implement IssueMover")
 	}
 }
+
+func TestIsLocalPath(t *testing.T) {
+	for rawURL, want := range map[string]bool{
+		"/srv/git/tool.git":                   true,
+		"file:///srv/git/tool.git":            true,
+		"../tool.git":                         true,
+		"./tool.git":                          true,
+		"tool.git":                            true,
+		"team/tool.git":                       true,
+		"https://github.com/team/tool.git":    false,
+		"ssh://git@github.com/team/tool":      false,
+		"git@github.com:team/tool.git":        false,
+		"github.com:team/tool.git":            false,
+		"[::1]:team/tool.git":                 false,
+		"rad://z3gqcJUoA1n9HaHKufZs5FCSGazv5": false,
+	} {
+		if got := isLocalPath(rawURL); got != want {
+			t.Errorf("isLocalPath(%q) = %v, want %v", rawURL, got, want)
+		}
+	}
+}

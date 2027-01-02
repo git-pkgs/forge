@@ -2,6 +2,7 @@ package resolve
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -260,6 +261,26 @@ func repoFromGitRemote(flagForgeType string) (forges.Forge, string, string, stri
 	if err != nil {
 		return nil, "", "", "", err
 	}
+	return repoFromRemoteURL(name, rawURL, flagForgeType)
+}
+
+// ErrLocalRemote reports a git remote that is a local path, with no forge behind it.
+var ErrLocalRemote = errors.New("local path has no forge")
+
+// RepoForRemote resolves a named fetch remote without changing the selected remote.
+// It returns ErrLocalRemote when the remote is a local path.
+func RepoForRemote(name, flagForgeType string) (forges.Forge, string, string, string, error) {
+	rawURL, err := gitRemoteURL(name)
+	if err != nil {
+		return nil, "", "", "", remoteReadError(name, err)
+	}
+	if isLocalPath(rawURL) {
+		return nil, "", "", "", ErrLocalRemote
+	}
+	return repoFromRemoteURL(name, rawURL, flagForgeType)
+}
+
+func repoFromRemoteURL(name, rawURL, flagForgeType string) (forges.Forge, string, string, string, error) {
 	if strings.HasPrefix(rawURL, radicle.RemoteScheme) {
 		rid, err := radicle.ParseRemoteURL(rawURL)
 		if err != nil {
@@ -425,9 +446,12 @@ func PushRemoteRepo(ctx context.Context, name string) (domain, owner, repo strin
 	return ParseRemoteURL(rawURL)
 }
 
+// isLocalPath follows git's rule: without a colon before the first slash, a
+// remote is a path, which may be relative.
 func isLocalPath(rawURL string) bool {
 	parsed, err := url.Parse(rawURL)
-	return filepath.IsAbs(rawURL) || (err == nil && parsed.Scheme == "file")
+	host, _, _ := strings.Cut(rawURL, "/")
+	return filepath.IsAbs(rawURL) || !strings.Contains(host, ":") || (err == nil && parsed.Scheme == "file")
 }
 
 // ParseRemoteURL returns the forge domain, owner, and repository a git remote
