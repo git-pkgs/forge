@@ -436,9 +436,12 @@ func PushRemoteRepo(ctx context.Context, name string) (domain, owner, repo strin
 	return ParseRemoteURL(rawURL)
 }
 
+// isLocalPath follows git's rule: without a colon before the first slash, a
+// remote is a path, which may be relative.
 func isLocalPath(rawURL string) bool {
 	parsed, err := url.Parse(rawURL)
-	return filepath.IsAbs(rawURL) || (err == nil && parsed.Scheme == "file")
+	host, _, _ := strings.Cut(rawURL, "/")
+	return filepath.IsAbs(rawURL) || !strings.Contains(host, ":") || (err == nil && parsed.Scheme == "file")
 }
 
 // ParseRemoteURL returns the forge domain, owner, and repository a git remote

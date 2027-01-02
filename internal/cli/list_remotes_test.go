@@ -146,7 +146,12 @@ func TestListRepositoriesAcrossHosts(t *testing.T) {
 }
 
 func TestListOnlyLocalRemotes(t *testing.T) {
-	gitRepoWithRemotes(t, [][2]string{{"backup", t.TempDir()}})
+	gitRepoWithRemotes(t, [][2]string{
+		{"absolute", t.TempDir()},
+		{"bare", "sibling.git"},
+		{"nested", "../team/tool.git"},
+		{"parent", "../sibling.git"},
+	})
 	t.Cleanup(func() { resetCmd(rootCmd); rootCmd.SetArgs(nil) })
 	resetCmd(rootCmd)
 	rootCmd.SetArgs([]string{"issue", "list", "--all-remotes", "-o", "json"})
