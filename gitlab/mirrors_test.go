@@ -63,10 +63,10 @@ func TestGitLabCreateMirror(t *testing.T) {
 }
 
 func TestGitLabCreateMirrorErrors(t *testing.T) {
-	requests := 0
+	requests, status := 0, 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests++
-		w.WriteHeader(http.StatusNotFound)
+		w.WriteHeader(status)
 	}))
 	defer srv.Close()
 	m := New(srv.URL, "test-token", nil).(forge.RepoMirrorer)
@@ -75,8 +75,21 @@ func TestGitLabCreateMirrorErrors(t *testing.T) {
 	if !errors.Is(err, forge.ErrNotSupported) || requests != 0 {
 		t.Errorf("both: err = %v after %d requests, want ErrNotSupported after none", err, requests)
 	}
-	err = m.CreateMirror(context.Background(), "o", "r", forge.CreateMirrorOpts{Direction: forge.MirrorPull})
-	if !errors.Is(err, forge.ErrNotFound) || !strings.Contains(err.Error(), "Premium") {
-		t.Errorf("pull: err = %v, want ErrNotFound naming the tier", err)
+	for _, tt := range []struct {
+		direction forge.MirrorDirection
+		status    int
+		want      error
+		hint      bool
+	}{
+		{forge.MirrorPull, http.StatusNotFound, forge.ErrNotFound, true},
+		{forge.MirrorPull, http.StatusForbidden, forge.ErrUnauthorized, true},
+		{forge.MirrorPush, http.StatusNotFound, forge.ErrNotFound, false},
+		{forge.MirrorPush, http.StatusForbidden, forge.ErrUnauthorized, false},
+	} {
+		status = tt.status
+		err = m.CreateMirror(context.Background(), "o", "r", forge.CreateMirrorOpts{Direction: tt.direction})
+		if !errors.Is(err, tt.want) || strings.Contains(err.Error(), "may need GitLab Premium or Ultimate") != tt.hint {
+			t.Errorf("%s with %d: err = %v, want %v, tier hint %v", tt.direction, tt.status, err, tt.want, tt.hint)
+		}
 	}
 }

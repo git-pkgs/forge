@@ -54,11 +54,19 @@ func (f *gitLabForge) CreateMirror(ctx context.Context, owner, repo string, opts
 	if err == nil {
 		return nil
 	}
-	if resp != nil && resp.StatusCode == http.StatusNotFound {
-		if opts.Direction == forge.MirrorPull {
-			return fmt.Errorf("%w (pull mirroring needs GitLab Premium or Ultimate)", forge.ErrNotFound)
-		}
-		return forge.ErrNotFound
+	status := 0
+	if resp != nil {
+		status = resp.StatusCode
 	}
-	return wrapErr(err)
+	if status == http.StatusNotFound {
+		err = forge.ErrNotFound
+	} else {
+		err = wrapErr(err)
+	}
+	// gitlab.com answers 403 for a project on the Free tier, and also if the
+	// user's role is too low.
+	if opts.Direction == forge.MirrorPull && (status == http.StatusNotFound || status == http.StatusForbidden) {
+		return fmt.Errorf("%w (pull mirroring may need GitLab Premium or Ultimate)", err)
+	}
+	return err
 }
