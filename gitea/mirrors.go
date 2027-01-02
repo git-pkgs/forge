@@ -2,6 +2,7 @@ package gitea
 
 import (
 	"context"
+	"net/http"
 
 	forge "github.com/git-pkgs/forge"
 
@@ -22,15 +23,11 @@ func (f *giteaForge) CreateMirror(ctx context.Context, owner, repo string, opts 
 	if opts.Direction != forge.MirrorPush {
 		return forge.ErrNotSupported
 	}
-	_, resp, err := f.client.PushMirrors(owner, repo, gitea.CreatePushMirrorOption{
+	return f.send(ctx, "create push mirror", http.MethodPost, gitea.CreatePushMirrorOption{
 		RemoteAddress:  opts.URL,
 		RemoteUsername: opts.Username,
 		RemotePassword: opts.Password,
 		Interval:       mirrorInterval,
 		SyncONCommit:   true,
-	})
-	if err != nil {
-		return wrapErr("create push mirror", resp, err)
-	}
-	return nil
+	}, "repos", owner, repo, "push_mirrors")
 }

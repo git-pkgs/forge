@@ -56,4 +56,12 @@ func TestGiteaCreateMirrorErrors(t *testing.T) {
 	if !errors.Is(err, forge.ErrUnauthorized) || !strings.Contains(err.Error(), "push mirrors are disabled") {
 		t.Errorf("push: err = %v, want ErrUnauthorized with the server's message", err)
 	}
+
+	requests = 0
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err = m.CreateMirror(ctx, "octocat", "hello-world", forge.CreateMirrorOpts{Direction: forge.MirrorPush})
+	if !errors.Is(err, context.Canceled) || requests != 0 {
+		t.Errorf("canceled: err = %v after %d requests, want context.Canceled after none", err, requests)
+	}
 }
