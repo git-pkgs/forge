@@ -30,6 +30,7 @@ forge ci log 67890
 forge branch list
 forge remote status
 forge remote add codeberg codeberg.org/OWNER/REPO
+forge remote list
 forge label list
 forge webhook add --url https://example.com/hook -e push -e pull_request
 forge notification list --unread
@@ -162,6 +163,25 @@ counts commits only on the remote-tracking branch.
 
 The command reads local tracking refs without fetching. Run
 `git fetch --all --prune` first to refresh the configured refs.
+
+### Listing remotes
+
+`forge remote list` shows each Git remote's forge type, host and repository
+(`owner/repo`, or a Radicle repository ID), marks the default remote that forge
+commands use (`--remote`, then `forge remote set-default` for this checkout,
+then `[default] remote` in config, then `origin`, with `rad` as the fallback
+when `origin` is absent and the default is unchosen), and shows whether
+credentials are configured for each host (`CREDENTIALS` column, `credentials`
+in JSON).
+
+Forge types come from `--forge-type`, the domain's `type` setting, or built-in
+public hosts without contacting servers; other hosts show `unknown` unless
+configured. `CREDENTIALS` checks environment tokens, config `token` and
+`token-cmd` (by presence, the command is not run). Remotes whose URL is not a
+forge `owner/repo` URL, such as local paths, show `-` for host and repository in
+table and plain output (empty strings in JSON). URLs and token values are never
+printed, so credentials embedded in remote URLs are not exposed. Pass
+`--output table|json|plain` (default `table`) to select the format.
 
 ### Read-only mode
 

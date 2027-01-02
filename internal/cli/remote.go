@@ -12,4 +12,5 @@ func init() {
 	remoteCmd.AddCommand(remoteAddCmd())
 	remoteCmd.AddCommand(remoteSetDefaultCmd())
 	remoteCmd.AddCommand(remoteStatusCmd())
+	remoteCmd.AddCommand(remoteListCmd())
 }
