@@ -99,7 +99,11 @@ func TestListAllRemotes(t *testing.T) {
 	if err != nil || strings.TrimSpace(out) != "[]" {
 		t.Fatalf("all empty: %q, %v", out, err)
 	}
-	for _, flag := range []string{"--web", "--remote=first", "--repo=team/tool"} {
+	// The root hook would store --host in resolve for the rest of the test binary.
+	preRun := rootCmd.PersistentPreRunE
+	rootCmd.PersistentPreRunE = nil
+	t.Cleanup(func() { rootCmd.PersistentPreRunE = preRun })
+	for _, flag := range []string{"--web", "--remote=first", "--repo=team/tool", "--host=example.com"} {
 		if _, err := run("pr", "list", "--all-remotes", flag); err == nil || !strings.Contains(err.Error(), "--all-remotes") {
 			t.Errorf("expected conflict for %s, got %v", flag, err)
 		}
@@ -124,12 +128,31 @@ func TestListRepositoriesAcrossHosts(t *testing.T) {
 		sources = append(sources, source)
 		return nil
 	})
-	if err == nil || !strings.Contains(err.Error(), `"local"`) {
-		t.Fatalf("expected local path error, got %v", err)
+	if err != nil {
+		t.Fatalf("local path remote should be skipped, got %v", err)
 	}
 	want := []listSource{{"codeberg", "codeberg.org/team/tool"}, {"github", "github.com/team/tool"}}
 	if !slices.Equal(sources, want) || resolve.RemoteName() != before {
 		t.Fatalf("sources=%v selected=%q", sources, resolve.RemoteName())
+	}
+
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+	mustGit(t, ".", "remote", "add", "plain", server.URL+"/team/tool.git")
+	err = listRepositories(cmd, true, func(forges.Forge, string, string, listSource) error { return nil })
+	if err == nil || !strings.Contains(err.Error(), `"plain"`) || strings.Contains(err.Error(), `"local"`) {
+		t.Fatalf("expected only the plain git server to fail, got %v", err)
+	}
+}
+
+func TestListOnlyLocalRemotes(t *testing.T) {
+	gitRepoWithRemotes(t, [][2]string{{"backup", t.TempDir()}})
+	t.Cleanup(func() { resetCmd(rootCmd); rootCmd.SetArgs(nil) })
+	resetCmd(rootCmd)
+	rootCmd.SetArgs([]string{"issue", "list", "--all-remotes", "-o", "json"})
+	out, err := captureStdout(t, rootCmd.Execute)
+	if err != nil || strings.TrimSpace(out) != "[]" {
+		t.Fatalf("got %q, %v", out, err)
 	}
 }
 
@@ -139,5 +162,37 @@ func TestListNoRemotes(t *testing.T) {
 	cmd.SetArgs([]string{"--all-remotes"})
 	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "no git remotes") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestListSanitizesRefs(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `[{"number":7,"title":"hello","tag_name":"v1\u001b[31m","head":{"ref":"topic\u001b[31m"}}]`)
+	}))
+	defer server.Close()
+	home := t.TempDir()
+	if err := os.Mkdir(filepath.Join(home, "forge"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	host := strings.TrimPrefix(server.URL, "http://")
+	if err := os.WriteFile(filepath.Join(home, "forge", "config"), []byte("["+host+"]\ntype = gitea\nscheme = http\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_CONFIG_HOME", home)
+	config.ResetCache()
+	t.Cleanup(config.ResetCache)
+	gitRepoWithRemotes(t, [][2]string{{"origin", server.URL + "/team/tool.git"}})
+	t.Cleanup(func() { resetCmd(rootCmd); rootCmd.SetArgs(nil) })
+	for _, tt := range []struct{ kind, format, want string }{
+		{"release", "plain", "v1"},
+		{"pr", "table", "topic"},
+	} {
+		resetCmd(rootCmd)
+		rootCmd.SetArgs([]string{tt.kind, "list", "--all-remotes", "-o", tt.format})
+		out, err := captureStdout(t, rootCmd.Execute)
+		if err != nil || !strings.Contains(out, tt.want) || strings.Contains(out, "\x1b") {
+			t.Errorf("%s: got %q, %v", tt.kind, out, err)
+		}
 	}
 }

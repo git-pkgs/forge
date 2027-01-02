@@ -17,8 +17,6 @@ type listSource struct {
 	Repository string `json:"repository"`
 }
 
-// Each command supplies its existing row formats. Only multi-remote JSON
-// needs a wrapper: ordinary list output keeps the service's original slice.
 type listFormat[T any] struct {
 	headers []string
 	columns func(T) []string
@@ -63,7 +61,7 @@ func runList[T any](cmd *cobra.Command, all bool, fetch func(forges.Forge, strin
 		}
 		return nil
 	})
-	if !succeeded {
+	if err != nil && !succeeded {
 		return err
 	}
 	switch p.Format {
@@ -87,8 +85,6 @@ func addAllRemotesFlag(cmd *cobra.Command, all *bool) {
 	cmd.Flags().BoolVar(all, "all-remotes", false, "List from every distinct git remote repository (limit per repository)")
 }
 
-// Keep single-repository output unchanged. In multi-remote mode, collect
-// failures so callers can print successful rows before returning the error.
 func listRepositories(cmd *cobra.Command, all bool, visit func(forges.Forge, string, string, listSource) error) error {
 	if !all {
 		f, owner, repo, _, err := resolve.Repo(flagRepo, flagForgeType)
@@ -120,6 +116,9 @@ func listRepositories(cmd *cobra.Command, all bool, visit func(forges.Forge, str
 			break
 		}
 		f, owner, repo, domain, err := resolve.RepoForRemote(name, flagForgeType)
+		if errors.Is(err, resolve.ErrLocalRemote) {
+			continue
+		}
 		if err == nil {
 			repository := domain + "/" + repoDisplayName(owner, repo)
 			key := strings.ToLower(repository)

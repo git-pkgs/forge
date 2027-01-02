@@ -243,7 +243,7 @@ func prListCmd() *cobra.Command {
 						strconv.Itoa(pr.Number),
 						title,
 						output.Sanitize(pr.Author.Login),
-						pr.Head.Ref,
+						output.Sanitize(pr.Head.Ref),
 						pr.UpdatedAt.Format("2006-01-02"),
 					}
 				},

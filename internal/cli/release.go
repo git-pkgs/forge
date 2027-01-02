@@ -56,7 +56,7 @@ func releaseListCmd() *cobra.Command {
 			}
 			return runList(cmd, allRemotes, fetch, listFormat[forges.Release]{
 				headers: []string{"TAG", "TITLE", "DRAFT", "PRERELEASE", "PUBLISHED"},
-				plain:   func(r forges.Release) string { return r.TagName },
+				plain:   func(r forges.Release) string { return output.Sanitize(r.TagName) },
 				columns: func(r forges.Release) []string {
 					published := ""
 					if !r.PublishedAt.IsZero() {

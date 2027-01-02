@@ -54,6 +54,7 @@ Filters and limits apply per repository. If several remotes point to the same
 repository, the first name in `git remote` order identifies its rows. Table
 and plain output start with the remote name. JSON keeps the usual fields and
 adds `remote` and `repository` (for example, `codeberg.org/owner/repo`).
+Remotes that point to a local path are skipped.
 
 If a remote fails, forge prints the available results, names the failed
 remote on stderr and exits with a nonzero status. Omit `--repo`, `--remote`,

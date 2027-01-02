@@ -2,6 +2,7 @@ package resolve
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -263,14 +264,18 @@ func repoFromGitRemote(flagForgeType string) (forges.Forge, string, string, stri
 	return repoFromRemoteURL(name, rawURL, flagForgeType)
 }
 
+// ErrLocalRemote reports a git remote that is a local path, with no forge behind it.
+var ErrLocalRemote = errors.New("local path has no forge")
+
 // RepoForRemote resolves a named fetch remote without changing the selected remote.
+// It returns ErrLocalRemote when the remote is a local path.
 func RepoForRemote(name, flagForgeType string) (forges.Forge, string, string, string, error) {
 	rawURL, err := gitRemoteURL(name)
 	if err != nil {
 		return nil, "", "", "", remoteReadError(name, err)
 	}
 	if isLocalPath(rawURL) {
-		return nil, "", "", "", fmt.Errorf("local path has no forge")
+		return nil, "", "", "", ErrLocalRemote
 	}
 	return repoFromRemoteURL(name, rawURL, flagForgeType)
 }
