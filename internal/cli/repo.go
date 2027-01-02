@@ -69,6 +69,7 @@ func init() {
 	repoCmd.AddCommand(repoForksCmd())
 	repoCmd.AddCommand(repoSearchCmd())
 	repoCmd.AddCommand(repoContributorsCmd())
+	repoCmd.AddCommand(repoMirrorCmd())
 }
 
 func repoViewCmd() *cobra.Command {

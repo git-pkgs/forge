@@ -212,3 +212,15 @@ func TestRejectsLargeResponse(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+func TestCreateMirror(t *testing.T) {
+	var body map[string]any
+	f := serve(t, "POST", "/api/v1/repos/o/r/push_mirrors", http.StatusOK, `{}`, &body)
+	err := f.CreateMirror(context.Background(), "o", "r", forge.CreateMirrorOpts{Direction: forge.MirrorPush, URL: "https://x.test/o/r.git"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body["remote_address"] != "https://x.test/o/r.git" {
+		t.Errorf("request = %v", body)
+	}
+}

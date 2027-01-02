@@ -148,3 +148,36 @@ type ChangeIDProvider interface {
 	// empty string if the commit has none.
 	GetChangeID(ctx context.Context, owner, repo, ref string) (string, error)
 }
+
+// MirrorDirection says which side of a mirror does the syncing.
+type MirrorDirection string
+
+const (
+	// MirrorPush has the source repository's forge push to the destination.
+	MirrorPush MirrorDirection = "push"
+	// MirrorPull has the destination repository's forge fetch from the source.
+	MirrorPull MirrorDirection = "pull"
+)
+
+// RepoMirrorer sets up recurring mirroring that the forge runs itself.
+type RepoMirrorer interface {
+	// MirrorDirections returns the directions CreateMirror can set up on an
+	// existing repository.
+	MirrorDirections() []MirrorDirection
+	// CreateMirror enables mirroring between a repository and the one at
+	// opts.URL. It returns ErrNotSupported without sending a request if the
+	// direction isn't one of MirrorDirections.
+	CreateMirror(ctx context.Context, owner, repo string, opts CreateMirrorOpts) error
+}
+
+// CreateMirrorOpts holds options for mirroring a repository.
+type CreateMirrorOpts struct {
+	Direction MirrorDirection
+	// URL is the HTTP(S) clone URL of the other repository, without
+	// credentials: the destination of a push or the source of a pull.
+	URL string
+	// Username and Password are what the forge authenticates to URL with. The
+	// forge stores them. Both are empty to pull from a public repository.
+	Username string
+	Password string
+}
