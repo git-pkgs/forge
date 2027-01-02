@@ -402,7 +402,7 @@ func mapSSHHost(domain string) string {
 }
 
 func gitRemoteURL(name string) (string, error) {
-	out, err := exec.Command("git", "remote", "get-url", name).Output()
+	out, err := exec.Command("git", "remote", "get-url", "--", name).Output()
 	if err != nil {
 		return "", err
 	}

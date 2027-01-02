@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -411,13 +412,59 @@ func TestRemoteListRemoteNameLeadingDash(t *testing.T) {
 	mustGit(t, dir, "remote", "add", "--", "-backup", "https://github.com/octocat/backup.git")
 	t.Chdir(dir)
 
-	out, err := runRemoteList(t, "json")
+	out, err := runRemoteList(t, "json", "--remote=-backup")
 	if err != nil {
 		t.Fatal(err)
 	}
 	rows := parseRemoteListJSON(t, out)
 	if len(rows) != 2 || rows[0]["remote"] != "-backup" || rows[0]["repository"] != "octocat/backup" {
-		t.Errorf("unexpected rows: %s", out)
+		t.Fatalf("unexpected rows: %s", out)
+	}
+	if rows[0]["default"] != true || rows[1]["default"] != false {
+		t.Errorf("expected -backup marked as default and origin not: %s", out)
+	}
+}
+
+func TestRemoteListNonBreakingSpaceRemoteName(t *testing.T) {
+	setupRemoteListTestEnv(t)
+	dir := setupTestRepo(t, "https://github.com/octocat/hello-world.git")
+	mustGit(t, dir, "remote", "add", "team\u00a0mirror", "https://github.com/octocat/mirror.git")
+	t.Chdir(dir)
+
+	out, err := runRemoteList(t, "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := parseRemoteListJSON(t, out)
+	if len(rows) != 2 {
+		t.Fatalf("expected 2 rows, got %d: %s", len(rows), out)
+	}
+	var nbsp map[string]any
+	for _, r := range rows {
+		if r["remote"] == "team\u00a0mirror" {
+			nbsp = r
+		}
+	}
+	if nbsp == nil || nbsp["host"] != "github.com" || nbsp["repository"] != "octocat/mirror" {
+		t.Errorf("unexpected non-breaking space remote row: %s", out)
+	}
+}
+
+func TestRemoteListWindowsAbsoluteLocalPath(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows drive-letter paths require Windows filepath semantics")
+	}
+	setupRemoteListTestEnv(t)
+	t.Setenv("FORGE_TOKEN", "forge-wide-secret")
+
+	for _, rawURL := range []string{"C:/repos/team/project.git", `C:\repos\team\project.git`} {
+		if !isLocalPathRemote(rawURL) {
+			t.Errorf("isLocalPathRemote(%q) = false, want true", rawURL)
+		}
+		entry := buildRemoteListEntry("local", rawURL, nil, false)
+		if entry.Host != "" || entry.Repository != "" || entry.ForgeType != string(forges.Unknown) || entry.Credentials {
+			t.Errorf("unexpected entry for %q: %+v", rawURL, entry)
+		}
 	}
 }
 

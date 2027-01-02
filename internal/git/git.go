@@ -262,7 +262,10 @@ func Remotes(ctx context.Context, dir string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return strings.Fields(out), nil
+	if out == "" {
+		return nil, nil
+	}
+	return strings.Split(out, "\n"), nil
 }
 
 // RefOID returns the object ID of an exact ref, or an empty string if absent.

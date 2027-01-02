@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/git-pkgs/forge"
@@ -101,9 +102,6 @@ func buildRemoteListEntry(name, rawURL string, cfg *config.Config, isDefault boo
 	if isLocalPathRemote(trimmed) {
 		return entry
 	}
-	if domain, _, _, err := forges.ParseRepoURL(trimmed); err != nil || domain == "" {
-		return entry
-	}
 
 	domain, owner, repo, err := resolve.ParseRemoteURL(trimmed)
 	if err != nil || domain == "" {
@@ -117,9 +115,10 @@ func buildRemoteListEntry(name, rawURL string, cfg *config.Config, isDefault boo
 }
 
 // isLocalPathRemote reports whether Git treats s as a local path rather than a
-// URL: a URL contains "://" or has a colon before the first slash.
+// URL: absolute and file: paths are local, and otherwise a URL contains "://" or
+// has a colon before the first slash.
 func isLocalPathRemote(s string) bool {
-	if strings.HasPrefix(strings.ToLower(s), "file:") {
+	if filepath.IsAbs(s) || strings.HasPrefix(strings.ToLower(s), "file:") {
 		return true
 	}
 	if strings.Contains(s, "://") {

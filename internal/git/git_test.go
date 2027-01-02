@@ -237,6 +237,16 @@ func TestRemotes(t *testing.T) {
 	if want := []string{"origin", "upstream"}; !slices.Equal(remotes, want) {
 		t.Errorf("remotes = %q, want %q", remotes, want)
 	}
+
+	nbspName := "team\u00a0mirror"
+	mustGit(t, dir, "remote", "add", nbspName, "https://github.com/nbsp/repo.git")
+	remotes, err = Remotes(ctx, dir)
+	if err != nil {
+		t.Fatalf("Remotes with NBSP name: %v", err)
+	}
+	if want := []string{"origin", nbspName, "upstream"}; !slices.Equal(remotes, want) {
+		t.Errorf("remotes with NBSP = %q, want %q", remotes, want)
+	}
 }
 
 func TestRefExists(t *testing.T) {
