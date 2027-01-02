@@ -40,7 +40,7 @@ func fakeMirrorForge(t *testing.T, fail bool, writes *[]string) string {
 
 func TestRepoMirror(t *testing.T) {
 	const token = "fake@to&ken"
-	creds := []string{"--username", "bot", "--token-cmd", "echo '" + token + "'"}
+	creds := []string{"--username", "bot", "--token-cmd", "git config test.token"}
 	tests := []struct {
 		name, from, to, direction string
 		args                      []string
@@ -86,6 +86,7 @@ func TestRepoMirror(t *testing.T) {
 			t.Setenv("FORGE_READ_ONLY", "")
 			t.Chdir(dir)
 			mustGit(t, dir, "init")
+			mustGit(t, dir, "config", "test.token", token)
 
 			var writes []string
 			hosts, section := map[string]string{}, ""
