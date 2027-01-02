@@ -22,6 +22,10 @@ type releaseRepo struct {
 	owner, repo, domain string
 }
 
+func (r releaseRepo) String() string {
+	return r.domain + "/" + repoDisplayName(r.owner, r.repo)
+}
+
 type assetCopy struct {
 	Name   string `json:"name"`
 	Status string `json:"status"` // copied, present, missing or failed

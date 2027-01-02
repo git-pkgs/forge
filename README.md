@@ -18,6 +18,7 @@ The CLI detects which forge to use from your git remote, or you can set it with 
 
 ```
 forge repo view
+forge repo mirror --from codeberg --to github --direction push --username octocat --token-cmd 'rbw get github-mirror-token'
 forge issue list --state open
 forge pr create --title "Fix bug" --head fix-branch
 forge pr create --fill
@@ -204,6 +205,27 @@ table and plain output (empty strings in JSON). URLs and token values are never
 printed, so credentials embedded in remote URLs are not exposed. Pass
 `--output table|json|plain` (default `table`) to select the format.
 
+### Mirroring
+
+`forge repo mirror` sets up recurring mirroring that a forge runs itself, between the repositories of two Git remotes:
+
+```
+forge repo mirror --from codeberg --to github --direction push --username octocat --token-cmd 'rbw get github-mirror-token'
+forge repo mirror --from github --to gitlab --direction pull
+```
+
+`--direction push` has the source's forge push to the destination, and `--direction pull` has the destination's forge fetch from the source. Mirroring can overwrite or delete branches and tags on the destination, and a new pull mirror replaces the one the project already has. The command shows this with the source, destination and direction and asks before anything changes. `--yes` skips that.
+
+| Forge running the mirror | push | pull |
+| --- | --- | --- |
+| GitLab | yes | Premium and Ultimate |
+| Gitea, Forgejo, Arbinel | yes, on every push and every 8 hours | no, only possible while creating a repository |
+| others | no | no |
+
+An unsupported combination is refused without changing either repository. Gitea and Forgejo accept the same push mirror twice, so run the command once per destination.
+
+The forge running the mirror stores the username and token it uses on the other forge, so a token limited to that one repository is best. `--token-cmd` takes a shell command that prints the token, like [`token-cmd`](#token-commands) in the config. The tokens you configured for forge are not used for this. Both flags are required for a push, and for a pull only if the source is private.
+
 ### Read-only mode
 
 `--read-only`, or `FORGE_READ_ONLY=true` in the environment, stops forge from changing anything on the forge. Only GET, HEAD and OPTIONS requests are sent, so listing and viewing work as usual, and any command that would create, edit or delete something fails before its request leaves the machine. This covers `forge api` too, and `pr create --push` is refused before anything is pushed. It's meant for CI jobs, monitoring and audits that need a token but should never write with it.
@@ -279,7 +301,7 @@ issues, _ := f.Issues().List(ctx, "octocat", "hello-world", forges.ListIssueOpts
 pr, _ := f.PullRequests().Get(ctx, "octocat", "hello-world", 42)
 ```
 
-Operations that only some forges have are optional interfaces, such as `forges.IssueMover` and `forges.PRConflictResolver`. Assert a `Forge` to one to find out whether its forge has the operation:
+Operations that only some forges have are optional interfaces, such as `forges.IssueMover`, `forges.PRConflictResolver` and `forges.RepoMirrorer`. Assert a `Forge` to one to find out whether its forge has the operation:
 
 ```go
 if m, ok := f.(forges.IssueMover); ok {

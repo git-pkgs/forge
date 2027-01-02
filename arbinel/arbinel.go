@@ -27,6 +27,7 @@ var maxResponseBody int64 = 32 << 20
 
 type arbinelForge struct {
 	forge.Forge
+	forge.RepoMirrorer
 	apiURL     string
 	token      string
 	httpClient *http.Client
@@ -39,15 +40,18 @@ var (
 	_ forge.PagesProvider       = (*arbinelForge)(nil)
 	_ forge.PackageScanProvider = (*arbinelForge)(nil)
 	_ forge.ChangeIDProvider    = (*arbinelForge)(nil)
+	_ forge.RepoMirrorer        = (*arbinelForge)(nil)
 )
 
 // New creates an Arbinel forge backend.
 func New(baseURL, token string, hc *http.Client) forge.Forge {
+	f := gitea.New(baseURL, token, hc)
 	return &arbinelForge{
-		Forge:      gitea.New(baseURL, token, hc),
-		apiURL:     strings.TrimRight(baseURL, "/") + "/api/v1",
-		token:      token,
-		httpClient: hc,
+		Forge:        f,
+		RepoMirrorer: f.(forge.RepoMirrorer),
+		apiURL:       strings.TrimRight(baseURL, "/") + "/api/v1",
+		token:        token,
+		httpClient:   hc,
 	}
 }
 
